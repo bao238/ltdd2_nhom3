@@ -20,10 +20,20 @@ import HistoryScreen from './src/screens/HistoryScreen';
 import AlertsScreen from './src/screens/AlertsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 
+const VALID_TABS = ['Dashboard', 'Gate', 'History', 'Alerts', 'Settings'];
+
+// Đọc tab ban đầu từ URL hash trên Web để giữ nguyên trang khi F5
+const getInitialTab = () => {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return 'Dashboard';
+  const hash = window.location.hash.replace('#', '').toLowerCase();
+  const matched = VALID_TABS.find(t => t.toLowerCase() === hash);
+  return matched || 'Dashboard';
+};
+
 function MainApp() {
   const { width } = useWindowDimensions();
-  const [activeTab, setActiveTab] = useState('Dashboard');
-  const [mountedTabs, setMountedTabs] = useState({ Dashboard: true });
+  const [activeTab, setActiveTab] = useState(getInitialTab);
+  const [mountedTabs, setMountedTabs] = useState(() => ({ [getInitialTab()]: true }));
 
   const {
     alerts,
@@ -75,9 +85,27 @@ function MainApp() {
     `;
   }, []);
 
+  // Đồng bộ URL hash khi người dùng bấm Back/Forward trên trình duyệt
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const handleHashChange = () => {
+      const nextTab = getInitialTab();
+      setMountedTabs(prev => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
+      setActiveTab(nextTab);
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
   const handleSelectTab = useCallback((tabKey) => {
     setMountedTabs(prev => (prev[tabKey] ? prev : { ...prev, [tabKey]: true }));
     setActiveTab(tabKey);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const targetHash = `#${tabKey.toLowerCase()}`;
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    }
   }, []);
 
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;

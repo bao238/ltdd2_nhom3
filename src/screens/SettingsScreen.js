@@ -46,9 +46,22 @@ export default function SettingsScreen({ onNavigateTab }) {
   };
 
   const handleSaveSettings = () => {
+    const trimmedFirebase = (firebaseUrl || '').trim();
+    const trimmedLan = (hardwareServerUrl || '').trim();
+
+    if (useFirebase && trimmedFirebase && !/^https?:\/\/.+/i.test(trimmedFirebase)) {
+      notify('URL không hợp lệ', 'URL Firebase phải bắt đầu bằng http:// hoặc https://');
+      return;
+    }
+
+    if (trimmedLan && !/^https?:\/\/.+/i.test(trimmedLan) && !/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(trimmedLan)) {
+      notify('Địa chỉ LAN không hợp lệ', 'Vui lòng nhập đúng IP (ví dụ 192.168.1.100) hoặc URL http://...');
+      return;
+    }
+
     updateSettings({
-      hardwareServerUrl,
-      firebaseUrl,
+      hardwareServerUrl: trimmedLan,
+      firebaseUrl: trimmedFirebase,
       useFirebase,
     });
     notify('Thành công', 'Đã lưu cấu hình kết nối.');
@@ -217,6 +230,19 @@ export default function SettingsScreen({ onNavigateTab }) {
                     <Ionicons name="add" size={16} color={COLORS.white} />
                     <Text style={styles.addSensorCompactBtnText}>Thêm</Text>
                   </ScalePressable>
+                </View>
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.cardTitle}>Tài khoản (Sắp ra mắt)</Text>
+                    <Text style={styles.cardSubtitle}>Đang dùng chế độ Khách • Đăng nhập sẽ được bổ sung sau</Text>
+                  </View>
+
+                  <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: COLORS.primaryMuted }}>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: COLORS.primary }}>Khách</Text>
+                  </View>
                 </View>
               </View>
 

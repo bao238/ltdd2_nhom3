@@ -5,7 +5,6 @@ import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
 import { SENSOR_TYPES } from '../constants/initialSensors';
 import Header from '../components/Header';
-import TempHumidityCard from '../components/TempHumidityCard';
 import GenericSensorCard from '../components/GenericSensorCard';
 import ScalePressable from '../components/ScalePressable';
 
@@ -25,6 +24,7 @@ export default function DashboardScreen({ onNavigateTab }) {
 
   const [refreshing, setRefreshing] = useState(false);
   const [activeScene, setActiveScene] = useState(null);
+  const [selectedRoom, setSelectedRoom] = useState('all'); // 'all' | 'living' | 'security'
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -69,6 +69,8 @@ export default function DashboardScreen({ onNavigateTab }) {
       s.id !== 'sensor_rain'
   );
 
+  const tempVal = tempSensor ? tempSensor.value : '--';
+  const humVal = humSensor ? humSensor.value : '--';
   const isFire = Boolean(
     flameSensor && (flameSensor.value >= flameSensor.dangerThreshold || flameSensor.status === 'Phát hiện LỬA!')
   );
@@ -76,48 +78,127 @@ export default function DashboardScreen({ onNavigateTab }) {
   const soundDb = soundSensor ? soundSensor.value : 48;
   const isSoundLoud = Boolean(soundSensor && soundDb >= (soundSensor.warningThreshold || 75));
 
-  const homeSubtitle = isFire
-    ? 'Cảnh báo: Phát hiện lửa!'
-    : `${gateState.isOpen ? 'Cổng mở' : 'An toàn'} • ${tempSensor?.value ?? '--'}°C • ${humSensor?.value ?? '--'}%`;
-
   const scenes = [
-    { key: 'home', title: 'Về nhà', icon: 'sunny', color: COLORS.primary, bg: '#EFF6FF' },
-    { key: 'away', title: 'Rời nhà', icon: 'shield-checkmark', color: COLORS.warning, bg: '#FEF3C7' },
-    { key: 'night', title: 'Ban đêm', icon: 'moon', color: COLORS.accent, bg: '#EDE9FE' },
+    { key: 'home', title: 'Về nhà', icon: 'sunny' },
+    { key: 'away', title: 'Rời nhà', icon: 'shield-checkmark' },
+    { key: 'night', title: 'Ban đêm', icon: 'moon' },
   ];
 
-  const securityTiles = [
+  const rooms = [
+    { key: 'all', label: 'Tất cả (6)' },
+    { key: 'living', label: 'Phòng khách' },
+    { key: 'security', label: 'Cổng & An ninh' },
+  ];
+
+  // Danh sách 6 thẻ đồng nhất kích thước (3x2 trên Desktop, 2x3 trên Mobile)
+  const allTiles = [
+    {
+      key: 'light',
+      room: 'living',
+      title: 'Đèn Phòng Khách',
+      statusText: isLightOn ? 'Đang bật' : 'Đang tắt',
+      subText: 'Chiếu sáng chính',
+      icon: isLightOn ? 'bulb' : 'bulb-outline',
+      isInteractive: true,
+      isOn: isLightOn,
+      accentColor: '#CA8A04',
+      iconBgOn: '#EAB308',
+      iconBgOff: '#F1F5F9',
+      cardStyleOn: styles.tileLightOn,
+      switchStyleOn: styles.switchLightOn,
+      onPress: toggleLight,
+    },
+    {
+      key: 'gate',
+      room: 'security',
+      title: 'Cổng Ra Vào',
+      statusText: gateState.isOpen ? 'Đang mở' : 'Đã khóa',
+      subText: gateState.isOpen ? 'Chạm để khóa' : 'Chạm để mở',
+      icon: gateState.isOpen ? 'lock-open' : 'lock-closed',
+      isInteractive: true,
+      isOn: gateState.isOpen,
+      accentColor: '#B45309',
+      iconBgOn: '#F59E0B',
+      iconBgOff: COLORS.primaryMuted,
+      iconColorOff: COLORS.primary,
+      cardStyleOn: styles.tileGateOn,
+      switchStyleOn: styles.switchGateOn,
+      onPress: () => toggleGate('Điều khiển từ Trang chủ'),
+    },
+    {
+      key: 'sound',
+      room: 'living',
+      title: 'Âm Thanh',
+      statusText: `${soundDb} dB`,
+      subText: isSoundLoud ? 'Tiếng ồn lớn' : 'Yên tĩnh',
+      icon: 'volume-high',
+      isInteractive: false,
+      isOn: isSoundLoud,
+      accentColor: isSoundLoud ? COLORS.warning : COLORS.sound,
+      iconBgOn: '#FEF3C7',
+      iconBgOff: COLORS.soundLight,
+      iconColorOff: COLORS.sound,
+      cardStyleOn: styles.tileWarnOn,
+      progressPercent: Math.min(100, Math.max(12, ((soundDb - 30) / 90) * 100)),
+      progressColor: soundDb >= 85 ? COLORS.danger : soundDb >= 75 ? COLORS.warning : COLORS.sound,
+    },
     {
       key: 'flame',
-      title: 'Cảm biến Lửa',
-      valueText: isFire ? 'Phát hiện lửa!' : 'An toàn',
+      room: 'security',
+      title: 'Cảm Biến Lửa',
+      statusText: isFire ? 'Phát hiện lửa!' : 'An toàn',
+      subText: isFire ? 'Đang hú còi báo động' : 'Không có cháy',
       icon: 'flame',
-      active: isFire,
-      activeColor: COLORS.danger,
-      idleColor: COLORS.flame,
-      activeBg: '#FEE2E2',
-      idleBg: COLORS.flameLight,
-      cardActiveStyle: styles.sensorMiniDanger,
+      isInteractive: false,
+      isOn: isFire,
+      accentColor: COLORS.danger,
+      iconBgOn: '#EF4444',
+      iconBgOff: COLORS.flameLight,
+      iconColorOff: COLORS.flame,
+      cardStyleOn: styles.tileDangerOn,
     },
     {
       key: 'motion',
-      title: 'Chuyển động',
-      valueText: isMotionActive ? 'Có người' : 'Yên tĩnh',
+      room: 'security',
+      title: 'Chuyển Động',
+      statusText: isMotionActive ? 'Có người' : 'Yên tĩnh',
+      subText: isMotionActive ? 'Đang tự bật đèn' : 'Không có chuyển động',
       icon: 'walk',
-      active: isMotionActive,
-      activeColor: COLORS.motion,
-      idleColor: COLORS.textMuted,
-      activeBg: '#EDE9FE',
-      idleBg: COLORS.cardSubtle,
-      cardActiveStyle: styles.sensorMiniMotion,
+      isInteractive: false,
+      isOn: isMotionActive,
+      accentColor: COLORS.motion,
+      iconBgOn: '#7C3AED',
+      iconBgOff: COLORS.motionLight,
+      iconColorOff: COLORS.motion,
+      cardStyleOn: styles.tileMotionOn,
+    },
+    {
+      key: 'rfid',
+      room: 'security',
+      title: 'Khóa Thẻ RFID',
+      statusText: rfidInfo?.lastUid || 'Sẵn sàng',
+      subText: rfidInfo?.lastUid
+        ? rfidInfo.isValid
+          ? 'Thẻ hợp lệ'
+          : 'Thẻ bị từ chối'
+        : 'Chạm xem nhật ký',
+      icon: 'card-outline',
+      isInteractive: false,
+      isOn: false,
+      accentColor: COLORS.primary,
+      iconBgOff: COLORS.primaryMuted,
+      iconColorOff: COLORS.primary,
+      onPress: () => onNavigateTab && onNavigateTab('Gate'),
     },
   ];
+
+  const visibleTiles = selectedRoom === 'all' ? allTiles : allTiles.filter(t => t.room === selectedRoom);
 
   return (
     <View style={styles.container}>
       <Header
         title="Nhà Của Bạn"
-        subtitle={homeSubtitle}
+        subtitle={isFire ? 'Cảnh báo khẩn cấp!' : 'Hệ thống Nhà thông minh'}
         onOpenAlerts={() => onNavigateTab && onNavigateTab('Alerts')}
         onOpenSettings={() => onNavigateTab && onNavigateTab('Settings')}
       />
@@ -130,27 +211,91 @@ export default function DashboardScreen({ onNavigateTab }) {
         }
       >
         <View style={styles.pageInner}>
-          {/* Ngữ cảnh nhanh gọn gàng 1 hàng */}
-          <View style={styles.scenesRow}>
-            {scenes.map(scene => {
-              const isSelected = activeScene === scene.key;
-              return (
-                <ScalePressable
-                  key={scene.key}
-                  containerStyle={styles.sceneFlex}
-                  style={[styles.scenePill, isSelected && styles.scenePillActive]}
-                  onPress={() => applyScene(scene.key)}
-                  scaleTo={0.96}
-                >
-                  <View style={[styles.sceneIcon, { backgroundColor: scene.bg }]}>
-                    <Ionicons name={scene.icon} size={15} color={scene.color} />
+          {/* KHỐI HERO CÂN ĐỐI TOÀN PHẦN ĐẦU: MÔI TRƯỜNG + NGỮ CẢNH */}
+          <View style={[styles.heroBanner, isWide && styles.heroBannerWide]}>
+            {/* Bên trái: Chỉ số Nhiệt độ & Độ ẩm nổi bật */}
+            <ScalePressable
+              containerStyle={isWide ? { flex: 1.25 } : undefined}
+              style={styles.heroClimateArea}
+              onPress={() => onNavigateTab && onNavigateTab('History')}
+              scaleTo={0.99}
+            >
+              <View style={styles.heroTopLabelRow}>
+                <View style={styles.heroBadge}>
+                  <View style={[styles.heroDot, { backgroundColor: isFire ? '#EF4444' : '#34D399' }]} />
+                  <Text style={styles.heroBadgeText}>
+                    {isFire ? 'Báo động cháy' : 'Nhà đang an toàn'}
+                  </Text>
+                </View>
+                <Text style={styles.heroLinkText}>Biểu đồ →</Text>
+              </View>
+
+              <View style={styles.heroMetricsRow}>
+                <View style={styles.heroMetricItem}>
+                  <View style={styles.heroMetricHeader}>
+                    <Ionicons name="thermometer-outline" size={16} color="#FDA4AF" />
+                    <Text style={styles.heroMetricLabel}>Nhiệt độ</Text>
                   </View>
-                  <Text style={styles.sceneTitle} numberOfLines={1}>{scene.title}</Text>
-                </ScalePressable>
-              );
-            })}
+                  <Text style={styles.heroMetricValue}>
+                    {tempVal}
+                    <Text style={styles.heroMetricUnit}>°C</Text>
+                  </Text>
+                </View>
+
+                <View style={styles.heroDivider} />
+
+                <View style={styles.heroMetricItem}>
+                  <View style={styles.heroMetricHeader}>
+                    <Ionicons name="water-outline" size={16} color="#7DD3FC" />
+                    <Text style={styles.heroMetricLabel}>Độ ẩm</Text>
+                  </View>
+                  <Text style={styles.heroMetricValue}>
+                    {humVal}
+                    <Text style={styles.heroMetricUnit}>%</Text>
+                  </Text>
+                </View>
+              </View>
+            </ScalePressable>
+
+            {/* Vạch chia giữa Khí hậu và Ngữ cảnh trên Desktop */}
+            {isWide && <View style={styles.heroSectionDivider} />}
+
+            {/* Bên phải: 3 nút Ngữ cảnh nhanh cân đối */}
+            <View style={[styles.heroScenesArea, isWide && { flex: 1 }]}>
+              <Text style={styles.heroScenesLabel}>NGỮ CẢNH NHANH</Text>
+              <View style={styles.scenesGrid}>
+                {scenes.map(scene => {
+                  const isSelected = activeScene === scene.key;
+                  return (
+                    <ScalePressable
+                      key={scene.key}
+                      containerStyle={{ flex: 1 }}
+                      style={[styles.heroSceneBtn, isSelected && styles.heroSceneBtnActive]}
+                      onPress={() => applyScene(scene.key)}
+                      scaleTo={0.95}
+                    >
+                      <Ionicons
+                        name={scene.icon}
+                        size={18}
+                        color={isSelected ? '#0F172A' : '#E2E8F0'}
+                      />
+                      <Text
+                        style={[
+                          styles.heroSceneText,
+                          isSelected && styles.heroSceneTextActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {scene.title}
+                      </Text>
+                    </ScalePressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
 
+          {/* Banner báo cháy khẩn cấp */}
           {isFire && (
             <View style={styles.emergencyFireBanner}>
               <Ionicons name="flame" size={20} color="#DC2626" />
@@ -158,188 +303,113 @@ export default function DashboardScreen({ onNavigateTab }) {
             </View>
           )}
 
-          {/* Bố cục 2 cột trên Desktop Web, 1 cột trên Mobile */}
-          <View style={[styles.bentoGrid, isWide && styles.bentoGridWide]}>
-            <View style={[styles.bentoCol, isWide && styles.bentoColLeft]}>
-              {tempSensor && humSensor && (
-                <TempHumidityCard
-                  tempSensor={tempSensor}
-                  humSensor={humSensor}
-                  onPress={() => onNavigateTab && onNavigateTab('History')}
-                />
-              )}
-
-              {soundSensor && (
-                <View style={[styles.soundCard, isSoundLoud && styles.soundCardLoud]}>
-                  <View style={styles.soundHeaderRow}>
-                    <View style={styles.soundLeftGroup}>
-                      <View
-                        style={[
-                          styles.sensorMiniIcon,
-                          { backgroundColor: isSoundLoud ? '#FEF3C7' : COLORS.soundLight },
-                        ]}
-                      >
-                        <Ionicons
-                          name="volume-high"
-                          size={18}
-                          color={isSoundLoud ? COLORS.warning : COLORS.sound}
-                        />
-                      </View>
-                      <Text style={styles.sensorMiniTitle}>Âm Thanh</Text>
-                    </View>
-
-                    <Text
-                      style={[
-                        styles.soundDbBig,
-                        { color: isSoundLoud ? COLORS.warning : COLORS.textPrimary },
-                      ]}
-                    >
-                      {soundDb}
-                      <Text style={styles.soundDbUnit}> dB</Text>
-                    </Text>
-                  </View>
-
-                  <View style={styles.soundTrack}>
-                    <View
-                      style={[
-                        styles.soundFill,
-                        {
-                          width: `${Math.min(100, Math.max(10, ((soundDb - 30) / 90) * 100))}%`,
-                          backgroundColor:
-                            soundDb >= 85 ? COLORS.danger : soundDb >= 75 ? COLORS.warning : COLORS.sound,
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-              )}
-            </View>
-
-            <View style={[styles.bentoCol, isWide && styles.bentoColRight]}>
-              <Text style={styles.sectionTitle}>Thiết Bị</Text>
-
-              <View style={styles.tilesGridRow}>
-                {/* Cổng Ra Vào */}
+          {/* THANH CHỌN PHÒNG / KHU VỰC */}
+          <View style={styles.roomsRow}>
+            {rooms.map(room => {
+              const isSelected = selectedRoom === room.key;
+              return (
                 <ScalePressable
-                  containerStyle={styles.tileWrapper}
-                  style={[styles.smartTile, gateState.isOpen ? styles.tileActiveGate : styles.tileNormal]}
-                  onPress={() => toggleGate('Điều khiển từ Trang chủ')}
+                  key={room.key}
+                  style={[styles.roomTab, isSelected && styles.roomTabActive]}
+                  onPress={() => setSelectedRoom(room.key)}
                   scaleTo={0.96}
                 >
-                  <View style={styles.tileTopRow}>
-                    <View
-                      style={[
-                        styles.tileIconCircle,
-                        { backgroundColor: gateState.isOpen ? '#F59E0B' : COLORS.primaryMuted },
-                      ]}
-                    >
-                      <Ionicons
-                        name={gateState.isOpen ? 'lock-open' : 'lock-closed'}
-                        size={20}
-                        color={gateState.isOpen ? COLORS.white : COLORS.primary}
-                      />
-                    </View>
-
-                    <View style={[styles.miniSwitch, gateState.isOpen ? styles.miniSwitchGateOn : styles.miniSwitchOff]}>
-                      <View style={[styles.miniThumb, gateState.isOpen && styles.miniThumbOn]} />
-                    </View>
-                  </View>
-
-                  <View>
-                    <Text style={styles.tileTitle}>Cổng Ra Vào</Text>
-                    <Text
-                      style={[
-                        styles.tileStateText,
-                        { color: gateState.isOpen ? '#B45309' : COLORS.textSecondary },
-                      ]}
-                    >
-                      {gateState.isOpen ? 'Đang mở' : 'Đã khóa'}
-                      {rfidInfo?.lastUid ? ` • ${rfidInfo.lastUid}` : ''}
-                    </Text>
-                  </View>
+                  <Text style={[styles.roomTabText, isSelected && styles.roomTabTextActive]}>
+                    {room.label}
+                  </Text>
                 </ScalePressable>
+              );
+            })}
+          </View>
 
-                {/* Đèn Phòng Khách */}
-                <ScalePressable
-                  containerStyle={styles.tileWrapper}
-                  style={[styles.smartTile, isLightOn ? styles.tileActiveLight : styles.tileNormal]}
-                  onPress={toggleLight}
-                  scaleTo={0.96}
-                >
-                  <View style={styles.tileTopRow}>
+          {/* LƯỚI THIẾT BỊ & CẢM BIẾN ĐỐI XỨNG (3 CỘT DESKTOP / 2 CỘT MOBILE) */}
+          <View style={styles.tilesGrid}>
+            {visibleTiles.map(tile => {
+              const cellStyle = [styles.gridCell, isWide ? styles.gridCellWide : styles.gridCellMobile];
+              const cardStyle = [styles.deviceTile, tile.isOn && tile.cardStyleOn];
+
+              const cardInner = (
+                <>
+                  <View style={styles.tileHeader}>
                     <View
                       style={[
-                        styles.tileIconCircle,
-                        { backgroundColor: isLightOn ? '#EAB308' : COLORS.cardSubtle },
+                        styles.tileIconBox,
+                        { backgroundColor: tile.isOn ? tile.iconBgOn : tile.iconBgOff },
                       ]}
                     >
                       <Ionicons
-                        name={isLightOn ? 'bulb' : 'bulb-outline'}
+                        name={tile.icon}
                         size={21}
-                        color={isLightOn ? COLORS.white : COLORS.textMuted}
+                        color={tile.isOn ? COLORS.white : tile.iconColorOff || COLORS.textMuted}
                       />
                     </View>
 
-                    <View style={[styles.miniSwitch, isLightOn ? styles.miniSwitchLightOn : styles.miniSwitchOff]}>
-                      <View style={[styles.miniThumb, isLightOn && styles.miniThumbOn]} />
-                    </View>
-                  </View>
-
-                  <View>
-                    <Text style={styles.tileTitle}>Đèn Phòng Khách</Text>
-                    <Text
-                      style={[
-                        styles.tileStateText,
-                        { color: isLightOn ? '#A16207' : COLORS.textSecondary },
-                      ]}
-                    >
-                      {isLightOn ? 'Đang bật' : 'Đang tắt'}
-                    </Text>
-                  </View>
-                </ScalePressable>
-              </View>
-
-              <Text style={styles.sectionTitle}>An Ninh</Text>
-
-              <View style={styles.tilesGridRow}>
-                {securityTiles.map(item => (
-                  <View
-                    key={item.key}
-                    style={[styles.sensorMiniCard, item.active && item.cardActiveStyle]}
-                  >
-                    <View style={styles.sensorMiniTop}>
+                    {tile.isInteractive ? (
+                      <View style={[styles.switchTrack, tile.isOn ? tile.switchStyleOn : styles.switchOff]}>
+                        <View style={[styles.switchThumb, tile.isOn && styles.switchThumbOn]} />
+                      </View>
+                    ) : tile.onPress ? (
+                      <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
+                    ) : (
                       <View
                         style={[
-                          styles.sensorMiniIcon,
-                          { backgroundColor: item.active ? item.activeBg : item.idleBg },
+                          styles.statusDot,
+                          { backgroundColor: tile.isOn ? tile.accentColor : '#CBD5E1' },
                         ]}
-                      >
-                        <Ionicons
-                          name={item.icon}
-                          size={18}
-                          color={item.active ? item.activeColor : item.idleColor}
-                        />
-                      </View>
-                    </View>
-                    <Text style={styles.sensorMiniTitle} numberOfLines={1}>{item.title}</Text>
+                      />
+                    )}
+                  </View>
+
+                  <View style={styles.tileFooter}>
+                    <Text style={styles.tileTitle} numberOfLines={1}>
+                      {tile.title}
+                    </Text>
                     <Text
                       style={[
-                        styles.sensorMiniValue,
-                        item.active && { color: item.activeColor },
+                        styles.tileStatus,
+                        tile.isOn && { color: tile.accentColor },
                       ]}
                       numberOfLines={1}
                     >
-                      {item.valueText}
+                      {tile.statusText}
                     </Text>
+
+                    {typeof tile.progressPercent === 'number' ? (
+                      <View style={styles.miniTrack}>
+                        <View
+                          style={[
+                            styles.miniFill,
+                            { width: `${tile.progressPercent}%`, backgroundColor: tile.progressColor },
+                          ]}
+                        />
+                      </View>
+                    ) : (
+                      <Text style={styles.tileSub} numberOfLines={1}>
+                        {tile.subText}
+                      </Text>
+                    )}
                   </View>
-                ))}
-              </View>
-            </View>
+                </>
+              );
+
+              return (
+                <View key={tile.key} style={cellStyle}>
+                  {tile.onPress ? (
+                    <ScalePressable style={cardStyle} onPress={tile.onPress} scaleTo={0.96}>
+                      {cardInner}
+                    </ScalePressable>
+                  ) : (
+                    <View style={cardStyle}>{cardInner}</View>
+                  )}
+                </View>
+              );
+            })}
           </View>
 
+          {/* Cảm biến mở rộng (nếu người dùng tự thêm) */}
           {extraCustomSensors.length > 0 && (
-            <View style={{ marginTop: 14 }}>
-              <Text style={[styles.sectionTitle, { marginBottom: 10 }]}>Thiết Bị Khác</Text>
+            <View style={{ marginTop: 18 }}>
+              <Text style={styles.extraTitle}>Thiết Bị Mở Rộng</Text>
               <View style={[styles.extraGrid, isWide && styles.extraGridWide]}>
                 {extraCustomSensors.map(sensor => (
                   <View key={sensor.id} style={isWide ? styles.extraItemWide : undefined}>
@@ -375,42 +445,129 @@ const styles = StyleSheet.create({
     maxWidth: SIZES.contentMaxWidth,
     alignSelf: 'center',
   },
-  scenesRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 16,
+  // Hero Banner Smart Home đậm nét
+  heroBanner: {
+    backgroundColor: '#1E293B',
+    borderRadius: SIZES.radiusXl,
+    padding: 20,
+    marginBottom: 18,
+    gap: 16,
+    ...SHADOWS.medium,
   },
-  sceneFlex: {
+  heroBannerWide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 24,
+    gap: 24,
+  },
+  heroClimateArea: {
+    gap: 14,
+  },
+  heroTopLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: SIZES.radiusFull,
+  },
+  heroDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  heroBadgeText: {
+    color: '#F8FAFC',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  heroLinkText: {
+    color: '#93C5FD',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  heroMetricItem: {
     flex: 1,
   },
-  scenePill: {
+  heroMetricHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusFull,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
+    gap: 5,
+    marginBottom: 4,
   },
-  scenePillActive: {
-    borderColor: COLORS.primaryBorder,
-    backgroundColor: COLORS.primaryMuted,
+  heroMetricLabel: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
   },
-  sceneIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+  heroMetricValue: {
+    color: '#FFFFFF',
+    fontSize: 36,
+    fontWeight: '800',
+    letterSpacing: -1,
+  },
+  heroMetricUnit: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#CBD5E1',
+  },
+  heroDivider: {
+    width: 1,
+    height: 46,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    marginHorizontal: 18,
+  },
+  heroSectionDivider: {
+    width: 1,
+    height: 92,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  heroScenesArea: {
+    gap: 10,
+  },
+  heroScenesLabel: {
+    color: '#94A3B8',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  scenesGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  heroSceneBtn: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    borderRadius: SIZES.radiusMd,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
-  sceneTitle: {
-    fontSize: 12.5,
+  heroSceneBtnActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
+  },
+  heroSceneText: {
+    color: '#F1F5F9',
+    fontSize: 12,
     fontWeight: '700',
-    color: COLORS.textPrimary,
+  },
+  heroSceneTextActive: {
+    color: '#0F172A',
+    fontWeight: '800',
   },
   emergencyFireBanner: {
     flexDirection: 'row',
@@ -429,194 +586,164 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
     flex: 1,
   },
-  bentoGrid: {
-    flexDirection: 'column',
-    gap: 14,
-  },
-  bentoGridWide: {
+  // Room tabs
+  roomsRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 18,
+    gap: 8,
+    marginBottom: 14,
   },
-  bentoCol: {
-    gap: 14,
+  roomTab: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: SIZES.radiusFull,
+    backgroundColor: COLORS.cardBg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  bentoColLeft: {
-    flex: 1.05,
+  roomTabActive: {
+    backgroundColor: COLORS.textPrimary,
+    borderColor: COLORS.textPrimary,
   },
-  bentoColRight: {
-    flex: 1,
+  roomTabText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
   },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginBottom: -4,
+  roomTabTextActive: {
+    color: COLORS.white,
   },
-  tilesGridRow: {
+  // Symmetrical 3x2 / 2x3 Device Grid
+  tilesGrid: {
     flexDirection: 'row',
-    gap: 12,
+    flexWrap: 'wrap',
+    marginHorizontal: -7,
   },
-  tileWrapper: {
-    flex: 1,
+  gridCell: {
+    paddingHorizontal: 7,
+    marginBottom: 14,
   },
-  smartTile: {
+  gridCellWide: {
+    width: '33.3333%',
+  },
+  gridCellMobile: {
+    width: '50%',
+  },
+  deviceTile: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 16,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
     justifyContent: 'space-between',
-    minHeight: 122,
+    minHeight: 150,
     ...SHADOWS.small,
   },
-  tileNormal: {
-    backgroundColor: COLORS.cardBg,
-    borderColor: COLORS.border,
+  tileLightOn: {
+    backgroundColor: '#FEFCE8',
+    borderColor: '#FACC15',
   },
-  tileActiveGate: {
+  tileGateOn: {
     backgroundColor: '#FFFBEB',
     borderColor: '#FCD34D',
   },
-  tileActiveLight: {
-    backgroundColor: '#FEF9C3',
-    borderColor: '#FACC15',
+  tileWarnOn: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
   },
-  tileTopRow: {
+  tileDangerOn: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
+  },
+  tileMotionOn: {
+    backgroundColor: '#F5F3FF',
+    borderColor: '#DDD6FE',
+  },
+  tileHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 18,
   },
-  tileIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
+  tileIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  miniSwitch: {
-    width: 38,
-    height: 22,
-    borderRadius: 11,
-    padding: 2,
+  switchTrack: {
+    width: 42,
+    height: 24,
+    borderRadius: 12,
+    padding: 3,
     justifyContent: 'center',
   },
-  miniSwitchOff: {
+  switchOff: {
     backgroundColor: '#CBD5E1',
   },
-  miniSwitchGateOn: {
-    backgroundColor: '#F59E0B',
-  },
-  miniSwitchLightOn: {
+  switchLightOn: {
     backgroundColor: '#EAB308',
   },
-  miniThumb: {
+  switchGateOn: {
+    backgroundColor: '#F59E0B',
+  },
+  switchThumb: {
     width: 18,
     height: 18,
     borderRadius: 9,
     backgroundColor: COLORS.white,
   },
-  miniThumbOn: {
-    transform: [{ translateX: 16 }],
+  switchThumbOn: {
+    transform: [{ translateX: 18 }],
+  },
+  statusDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+  },
+  tileFooter: {
+    gap: 3,
   },
   tileTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
-  tileStateText: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  sensorMiniCard: {
-    flex: 1,
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusLg,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  sensorMiniDanger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FCA5A5',
-  },
-  sensorMiniMotion: {
-    backgroundColor: '#F5F3FF',
-    borderColor: '#DDD6FE',
-  },
-  sensorMiniTop: {
-    marginBottom: 10,
-  },
-  sensorMiniIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sensorMiniTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  sensorMiniValue: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  soundCard: {
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusLg,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  soundCardLoud: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
-  },
-  soundHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  soundLeftGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  soundDbBig: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  soundDbUnit: {
-    fontSize: 12,
-    fontWeight: '600',
+  tileStatus: {
+    fontSize: 13,
+    fontWeight: '700',
     color: COLORS.textSecondary,
   },
-  soundTrack: {
-    height: 6,
+  tileSub: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  miniTrack: {
+    height: 5,
     backgroundColor: '#F1F5F9',
     borderRadius: 3,
     overflow: 'hidden',
+    marginTop: 6,
   },
-  soundFill: {
+  miniFill: {
     height: '100%',
     borderRadius: 3,
   },
+  extraTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    marginBottom: 10,
+  },
   extraGrid: {
-    marginTop: 4,
+    gap: 10,
   },
   extraGridWide: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 14,
   },
   extraItemWide: {
     width: '49%',
