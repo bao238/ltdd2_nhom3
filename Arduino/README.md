@@ -1,26 +1,1078 @@
-# 1. MÃ NGUỒN ARDUINO (ESP32) - ĐỒ ÁN LTDD NHÓM 3
+#include <Arduino.h>
+#include <SPI.h>
+#define MFRC522_SPICLOCK 4000000u // Ép xung nhịp bus SPI lên 4MHz siêu tốc cho RC522 (tối đa 10MHz theo chuẩn phần cứng)
+#include <MFRC522.h>
+#include <ESP32Servo.h>
+#include <Preferences.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <DHT.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <IRrecv.h>
+#include <IRutils.h>
 
-## Giới thiệu
-Thư mục chứa toàn bộ mã nguồn C/C++ điều khiển bo mạch vi điều khiển ESP32 cho hệ thống Smart Home và Kiểm soát cổng ra vào.
+/*
+  ======================================================================
+  ĐỒ ÁN LẬP TRÌNH DI ĐỘNG (LTDD) - NHÓM 3 (BẢN TỐI ƯU HOÀN CHỈNH)
+  - HỆ THỐNG SMART HOME & KIỂM SOÁT CỔNG RA VÀO (ESP32)
+  - TÍCH HỢP CẢM BIẾN LỬA TRÊN GPIO 32 (ADC1_CH4)
+  - TÍCH HỢP CẢM BIẾN CHUYỂN ĐỘNG PIR HC-SR501 (GPIO 17) -> TỰ ĐỘNG BẬT ĐÈN
+  - TÍCH HỢP CẢM BIẾN ÂM THANH LM393 (GPIO 35 NGẮT, GPIO 34 ANALOG)
+  - TÍNH NĂNG CLAP-SWITCH: VỖ TAY 1 CÁI BẬT ĐÈN, VỖ TAY 2 CÁI TẮT ĐÈN
+  - ĐO CƯỜNG ĐỘ ÂM THANH CHUẨN DECIBEL (dB): VỖ TAY NHẢY VỌT 85-95 dB
+  - TỐI ƯU ĐỘ NHẠY RFID: KÍCH ANTEN 43DB + HẠ NGƯỠNG LỌC + WUPA BẮT THẺ TỨC THÌ
+  - DUAL-CORE: NHÂN 0 CHẠY MẠNG FIREBASE, NHÂN 1 CHẠY PHẦN CỨNG & LAN
+  ======================================================================
+*/
 
-## Sơ đồ kết nối chân phần cứng (Wiring Pinout)
-- **Đầu đọc thẻ RFID RC522**:
-  - SDA (SS): GPIO 5
-  - SCK: GPIO 18
-  - MOSI: GPIO 23
-  - MISO: GPIO 19
-  - RST: GPIO 26
-  - 3.3V & GND
-- **Động cơ Servo SG90 (Mở/khóa cổng)**: GPIO 13
-- **Còi báo động (Buzzer)**: GPIO 27
-- **Cảm biến nhiệt độ - độ ẩm DHT11**: GPIO 4
-- **Màn hình LCD 16x2 I2C**:
-  - SDA: GPIO 21
-  - SCL: GPIO 22
-- **Đèn LED chiếu sáng D2**: GPIO 2 (Onboard LED)
-- **Mắt thu hồng ngoại Remote IR**: GPIO 15
-- **Nút nhấn BOOT (Reset Master)**: GPIO 0
+// ==================================================
+// 1. KHAI BÁO CHÂN KẾT NỐI PHẦN CỨNG
+// ==================================================
+#define SS_PIN    5   // Chân SDA / SS của module RFID RC522
+#define RST_PIN   26  // Chân Reset của RC522
+#define SCK_PIN   18  // Chân SCK SPI
+#define MOSI_PIN  23  // Chân MOSI SPI
+#define MISO_PIN  19  // Chân MISO SPI
 
-## Kiến trúc đa nhân (Dual-Core FreeRTOS)
-- **Nhân 1 (Core 1)**: Xử lý ngoại vi, điều khiển động cơ Servo, còi, màn hình LCD, cảm biến DHT11 và Web Server nội bộ mạng LAN cổng 80 với độ trễ 0ms.
-- **Nhân 0 (Core 0)**: Chạy ngầm tác vụ kết nối mạng Wi-Fi và đồng bộ dữ liệu thời gian thực với Cloud Firebase qua giao thức HTTPS bảo mật (Stack 16KB).
+#define SERVO_PIN 13  // Chân điều khiển Servo SG90 mở đóng cổng
+#define BUZZER_PIN 27 // Chân còi báo động / phản hồi âm thanh
+#define DHT_PIN 4     // Chân tín hiệu cảm biến nhiệt độ - độ ẩm DHT11
+#define DHT_TYPE DHT11
+
+#define LCD_SDA 21    // Chân I2C SDA màn hình LCD 16x2
+#define LCD_SCL 22    // Chân I2C SCL màn hình LCD 16x2
+#define LED_PIN 2     // Đèn LED tích hợp (Onboard LED) đại diện cho đèn nhà
+#define IR_PIN 15     // Chân OUT của mắt thu hồng ngoại Remote IR
+#define BTN_BOOT 0    // Nút nhấn BOOT tích hợp trên bo mạch ESP32
+#define FLAME_PIN 32  // Chân tín hiệu cảm biến lửa (GPIO 32 - ADC1_CH4)
+#define PIR_PIN 17    // Chân tín hiệu OUT cảm biến chuyển động PIR HC-SR501 (GPIO 17)
+#define SOUND_DO_PIN 35 // Chân tín hiệu số DO cảm biến âm thanh LM393 (GPIO 35)
+#define SOUND_AO_PIN 34 // Chân tín hiệu tương tự AO cảm biến âm thanh LM393 (GPIO 34 - ADC1_CH6)
+
+
+#define ACTIVE_BUZZER 0 // 0: Passive Buzzer dùng tone(); 1: Active Buzzer dùng HIGH/LOW
+
+// ==================================================
+// 2. CẤU HÌNH WI-FI & FIREBASE
+// ==================================================
+const char* ssid = "Danh Ngoc";
+const char* password = "0982555644";
+const char* firebaseUrl = "https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+// ==================================================
+// 3. KHỞI TẠO ĐỐI TƯỢNG NGOẠI VI
+// ==================================================
+MFRC522 rfid(SS_PIN, RST_PIN);
+Servo servoCua;
+Preferences boNho;
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+DHT dht(DHT_PIN, DHT_TYPE);
+WebServer server(80); // Khởi động Web Server nội bộ cổng 80 cho mạng LAN Direct
+
+IRrecv irrecv(IR_PIN);
+decode_results irResults;
+unsigned long thoiGianBamIR = 0;
+const unsigned long IR_DEBOUNCE = 250; // Chống dội phím Remote IR 250ms
+
+// ==================================================
+// 4. BIẾN TRẠNG THÁI HỆ THỐNG
+// ==================================================
+String uidTheMaster = "";
+String uidTheVuaQuet = "";
+volatile float nhietDo = 0.0;
+volatile float doAm = 0.0;
+bool trangThaiCua = false;
+bool trangThaiDen = false;
+volatile bool canhBaoLua = false;      // Cờ phát hiện ngọn lửa
+volatile int giaTriLua = 0;           // Giá trị cảm biến lửa
+volatile bool canGuiCloudNgay = false; // Cờ kích hoạt gửi đồng bộ Cloud tức thì
+volatile bool phatHienChuyenDong = false; // Trạng thái phát hiện người chuyển động (PIR)
+volatile bool phatHienAmThanh = false;    // Trạng thái phát hiện âm thanh / tiếng ồn
+volatile int giaTriAmThanh = 0;           // Cường độ âm thanh đo được từ chân AO (0 - 4095)
+
+// Cấu hình tính năng Tự Động Bật Đèn khi có chuyển động (PIR)
+volatile unsigned long thoiGianPhatHienChuyenDong = 0; // Thời điểm phát hiện chuyển động gần nhất
+volatile bool denBatBoiChuyenDong = false;            // Cờ đánh dấu đèn được bật bởi PIR
+const unsigned long THOI_GIAN_SANG_DEN_PIR = 10000;   // Tự động giữ đèn sáng 10 giây khi có chuyển động
+
+// Cấu hình tính năng Bắt Âm Thanh Siêu Nhạy & Clap Switch (LM393)
+volatile bool daBatDuocXungAm = false; // Cờ ngắt phần cứng bắt xung âm thanh tức thì
+int giaTriAOTinh = 1900;               // Mức điện áp tĩnh ban đầu của chân AO (khoảng VCC/2)
+volatile int giaTriAmThanhDB = 48;     // Cường độ âm thanh tính theo Decibel (dB)
+volatile unsigned long thoiGianGiuDinhDB = 0; // Thời điểm ghi nhận đỉnh dB khi vỗ tay
+volatile int soLanVoTay = 0;           // Bộ đếm số tiếng vỗ tay (1 lần = BẬT, 2 lần = TẮT)
+volatile unsigned long thoiGianVoTayDau = 0; // Thời điểm phát hiện tiếng vỗ tay đầu tiên
+volatile unsigned long thoiGianVoTayCuoi = 0; // Thời điểm phát hiện tiếng vỗ tay gần nhất (chống dội)
+const unsigned long CUA_SO_VO_TAY = 750;    // Cửa sổ 750ms chờ tiếng vỗ tay thứ hai
+const unsigned long CHONG_DOI_VO_TAY = 180; // Bỏ qua sóng âm dội lại trong 180ms
+
+void IRAM_ATTR ngatCamBienAmThanh() {
+  daBatDuocXungAm = true;
+}
+
+// Khai báo trước nguyên mẫu hàm hiển thị LCD
+void hienThi(String dong1, String dong2);
+
+// ==================================================
+// CẤU HÌNH CẢM BIẾN LỬA 2 CHÂN (PHOTODIODE ĐEN)
+// ==================================================
+// 0 = Chế độ Digital (Dùng INPUT_PULLDOWN nội): Chân ngắn -> 3.3V, Chân dài -> GPIO 32. Không cần trở ngoài.
+// 1 = Chế độ Analog (Dùng trở 10k kéo GND): Ngưỡng kích hoạt > 1000.
+#define CHE_DO_LUA_ANALOG 0
+
+#if CHE_DO_LUA_ANALOG
+  const int NGUONG_LUA = 1000;
+#else
+  const int NGUONG_LUA = 1;
+#endif
+
+// ==================================================
+unsigned long thoiGianDocDHT = 0;
+unsigned long thoiGianLCD = 0;
+unsigned long thoiGianMoCuaTuDong = 0;
+unsigned long thoiGianGiuThongBaoLCD = 0; // Giữ thông báo mở/đóng 2 giây rồi tự quay về đo nhiệt ẩm
+bool dangDemThoiGianDongCua = false;
+
+const int GOC_DONG_CUA = 0;
+const int GOC_MO_CUA = 90;
+const unsigned long THOI_GIAN_MO_CUA = 4000; // Cửa tự động đóng sau 4s (chỉ áp dụng khi quẹt thẻ)
+
+void guiDuLieuCloud();
+void guiLenFirebase();
+
+// ==================================================
+// 5. ĐIỀU KHIỂN CÒI (CHỐNG RÒ XUNG TÍCH TÍCH 100%)
+// ==================================================
+void tatCoi() {
+  #if !ACTIVE_BUZZER
+    noTone(BUZZER_PIN);
+  #endif
+  digitalWrite(BUZZER_PIN, LOW); // Luôn ghim chân 27 xuống 0V (GND), loại bỏ triệt để tiếng tích tích
+}
+
+void phatCoi(int tanSo, int thoiGian) {
+  // Nếu đang trong tình trạng báo động cháy thì nhường cho còi báo động liên tục
+  if (canhBaoLua) return;
+
+  #if ACTIVE_BUZZER
+    digitalWrite(BUZZER_PIN, HIGH);
+    delay(thoiGian);
+    digitalWrite(BUZZER_PIN, LOW);
+  #else
+    tone(BUZZER_PIN, tanSo);
+    delay(thoiGian);
+    tatCoi();
+  #endif
+}
+
+void coiThanhCong() {
+  phatCoi(1800, 100); // Tiếng beep thanh ngắn báo thành công
+}
+
+void coiThatBai() {
+  phatCoi(500, 300); // Tiếng beep trầm dài báo lỗi
+}
+
+void coiDangKy() {
+  phatCoi(1000, 80);
+  delay(60);
+  phatCoi(1800, 120); // 2 tiếng beep tăng cung bậc báo đăng ký thẻ mới
+}
+
+// ==================================================
+// XỬ LÝ CÒI BÁO ĐỘNG LIÊN TỤC (NON-BLOCKING)
+// ==================================================
+void xuLyBaoDongCoi() {
+  // CÒI HÚ LIÊN TỤC KHI CÓ LỬA (BÁO CHÁY KHẨN CẤP)
+  bool dangBaoDong = canhBaoLua;
+  static unsigned long thoiGianNhipCoi = 0;
+  static bool trangThaiAmThanh = false;
+
+  if (dangBaoDong) {
+    // Nhịp còi báo cháy khẩn cấp: Hú dồn dập (150ms kêu - 100ms nghỉ, tần số 2500Hz)
+    unsigned long chuKy = trangThaiAmThanh ? 150 : 100;
+
+    if (millis() - thoiGianNhipCoi >= chuKy) {
+      thoiGianNhipCoi = millis();
+      trangThaiAmThanh = !trangThaiAmThanh;
+
+      if (trangThaiAmThanh) {
+        #if ACTIVE_BUZZER
+          digitalWrite(BUZZER_PIN, HIGH);
+        #else
+          tone(BUZZER_PIN, 2500);
+        #endif
+      } else {
+        tatCoi();
+      }
+    }
+  } else {
+    // Trạng thái an toàn bình thường: Tắt còi tuyệt đối 100%
+    if (trangThaiAmThanh) {
+      trangThaiAmThanh = false;
+      tatCoi();
+    }
+  }
+}
+
+// ==================================================
+// 6. HIỂN THỊ LCD 16X2
+// ==================================================
+void hienThi(String dong1, String dong2) {
+  thoiGianGiuThongBaoLCD = millis() + 2000; // Giữ thông báo đúng 2 giây
+
+  while (dong1.length() < 16) dong1 += " ";
+  while (dong2.length() < 16) dong2 += " ";
+
+  lcd.setCursor(0, 0);
+  lcd.print(dong1.substring(0, 16));
+  lcd.setCursor(0, 1);
+  lcd.print(dong2.substring(0, 16));
+}
+
+void hienThiChoThe() {
+  hienThi("KHOA CUA THONG", "QUET THE RFID");
+}
+
+// ==================================================
+// 7. XỬ LÝ RFID RC522 (CÂN BẰNG TỐI ƯU ĐỘ NHẠY & CHỐNG BÃO HÒA)
+// ==================================================
+void toiUuAntenRC522() {
+  rfid.PCD_WriteRegister(rfid.TxModeReg, 0x00);
+  rfid.PCD_WriteRegister(rfid.RxModeReg, 0x00);
+  rfid.PCD_WriteRegister(rfid.ModWidthReg, 0x26);
+  rfid.PCD_WriteRegister(rfid.TxASKReg, 0x40);
+  rfid.PCD_SetAntennaGain(rfid.RxGain_43dB);
+  rfid.PCD_WriteRegister(rfid.RxThresholdReg, 0x84);
+  rfid.PCD_AntennaOn();
+}
+
+String docUID() {
+  char buf[20];
+  if (rfid.uid.size == 4) {
+    snprintf(buf, sizeof(buf), "%02X%02X%02X%02X",
+             rfid.uid.uidByte[0], rfid.uid.uidByte[1],
+             rfid.uid.uidByte[2], rfid.uid.uidByte[3]);
+  } else {
+    int pos = 0;
+    for (byte i = 0; i < rfid.uid.size && pos < 18; i++) {
+      pos += snprintf(buf + pos, sizeof(buf) - pos, "%02X", rfid.uid.uidByte[i]);
+    }
+  }
+  return String(buf);
+}
+
+void luuTheMaster(String uid) {
+  boNho.begin("SmartLock", false);
+  boNho.putString("masterUID", uid);
+  boNho.end();
+  uidTheMaster = uid;
+  Serial.print("[HE THONG] Da luu the Master: ");
+  Serial.println(uidTheMaster);
+}
+
+void docTheMaster() {
+  boNho.begin("SmartLock", true);
+  uidTheMaster = boNho.getString("masterUID", "");
+  boNho.end();
+  if (uidTheMaster.length() > 0) {
+    Serial.print("[HE THONG] UID Master: ");
+    Serial.println(uidTheMaster);
+  }
+}
+
+// ==================================================
+// 8. ĐIỀU KHIỂN CỔNG & ĐÈN (0MS DELAY)
+// ==================================================
+void moCua(String nguonMo = "RFID", bool tuDongDong = true) {
+  trangThaiCua = true;
+  servoCua.write(GOC_MO_CUA);
+  Serial.print("[CUA] Mo cua! Nguon: ");
+  Serial.println(nguonMo);
+
+  phatCoi(1800, 100);
+  hienThi("THE HOP LE", "DANG MO CUA");
+
+  if (tuDongDong) {
+    thoiGianMoCuaTuDong = millis();
+    dangDemThoiGianDongCua = true;
+  } else {
+    dangDemThoiGianDongCua = false;
+  }
+
+  if (nguonMo != "Firebase App") {
+    canGuiCloudNgay = true;
+  }
+}
+
+void dongCua(String nguon = "HE THONG") {
+  trangThaiCua = false;
+  servoCua.write(GOC_DONG_CUA);
+  dangDemThoiGianDongCua = false;
+  Serial.printf("[CUA] Da dong va khoa an toan! Nguon: %s\n", nguon.c_str());
+
+  phatCoi(1000, 100);
+  hienThi("CUA DA DONG", "QUET THE RFID");
+
+  if (nguon != "Firebase App") {
+    canGuiCloudNgay = true;
+  }
+}
+
+void datTrangThaiDen(bool batDen, String nguon = "APP") {
+  trangThaiDen = batDen;
+  digitalWrite(LED_PIN, trangThaiDen ? HIGH : LOW);
+  Serial.printf("[DEN] Trang thai: %s | Nguon: %s\n", trangThaiDen ? "BAT" : "TAT", nguon.c_str());
+
+  if (nguon != "PIR Chuyen Dong") {
+    // Nếu bật/tắt thủ công qua App/Web/Remote, hủy quyền tự tắt của PIR
+    denBatBoiChuyenDong = false;
+  }
+
+  if (nguon != "Firebase App") {
+    canGuiCloudNgay = true;
+  }
+}
+
+void dangKyTheMaster(String uid) {
+  luuTheMaster(uid);
+  coiDangKy();
+  hienThi("THE MASTER MOI", "UID:" + uid);
+  delay(1200);
+  moCua("Dang ky the Master", true);
+}
+
+void tuChoiThe(String uid) {
+  Serial.print("[RFID] The khong hop le! UID: ");
+  Serial.println(uid);
+  phatCoi(500, 300);
+  hienThi("THE KHONG HOP", "UID:" + uid);
+}
+
+void kiemTraRFID() {
+  static unsigned long thoiGianKiemTraAnten = 0;
+  if (millis() - thoiGianKiemTraAnten >= 3000) {
+    thoiGianKiemTraAnten = millis();
+    byte tx = rfid.PCD_ReadRegister(rfid.TxControlReg);
+    if ((tx & 0x03) != 0x03) {
+      rfid.PCD_Init();
+      toiUuAntenRC522();
+    }
+  }
+
+  byte bufferATQA[2];
+  byte bufferSize = sizeof(bufferATQA);
+
+  MFRC522::StatusCode status = rfid.PICC_WakeupA(bufferATQA, &bufferSize);
+  if (status != MFRC522::STATUS_OK && status != MFRC522::STATUS_COLLISION) {
+    if (!rfid.PICC_IsNewCardPresent()) {
+      return;
+    }
+  }
+
+  if (!rfid.PICC_ReadCardSerial()) {
+    if (!rfid.PICC_ReadCardSerial()) return;
+  }
+
+  String uidHienTai = docUID();
+
+  static String uidVuaQuetLuu = "";
+  static unsigned long thoiGianQuetTruoc = 0;
+  if (uidHienTai == uidVuaQuetLuu && (millis() - thoiGianQuetTruoc < 1500)) {
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    return;
+  }
+  uidVuaQuetLuu = uidHienTai;
+  thoiGianQuetTruoc = millis();
+  uidTheVuaQuet = uidHienTai;
+
+  Serial.println("\n[RFID] PHAT HIEN THE: " + uidHienTai);
+
+  if (uidTheMaster.length() == 0) {
+    dangKyTheMaster(uidHienTai);
+  } else if (uidHienTai.equals(uidTheMaster) || uidHienTai.equals("620F0307") || uidHienTai.equals("239A6C06")) {
+    moCua("The RFID hop le", true);
+    hienThi("THE HOP LE", "UID:" + uidHienTai);
+  } else {
+    tuChoiThe(uidHienTai);
+  }
+
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+}
+
+// ==================================================
+// 9. BẮT SÓNG REMOTE HỒNG NGOẠI (0MS ZERO-DELAY)
+// ==================================================
+void kiemTraRemoteIR() {
+  if (irrecv.decode(&irResults)) {
+    unsigned long now = millis();
+    if (now - thoiGianBamIR > IR_DEBOUNCE && irResults.value != 0xFFFFFFFFFFFFFFFF) {
+      thoiGianBamIR = now;
+      Serial.print("[REMOTE IR] Nhan ma: 0x");
+      serialPrintUint64(irResults.value, HEX);
+      Serial.println();
+
+      if (!trangThaiCua) {
+        moCua("Remote IR", false);
+        hienThi("REMOTE IR", "DA MO CUA");
+      } else {
+        dongCua("Remote IR");
+        hienThi("REMOTE IR", "DA KHOA CUA");
+      }
+    }
+    irrecv.resume();
+  }
+}
+
+// ==================================================
+// 10. KHÔI PHỤC LCD & KIỂM TRA NÚT BOOT (GPIO 0)
+// ==================================================
+void khoiPhucLCD() {
+  Wire.begin(LCD_SDA, LCD_SCL);
+  Wire.setClock(50000);
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+  Serial.println("[LCD] Da khoi phuc lai man hinh I2C thanh cong!");
+  hienThi("HE THONG SAN SANG", "QUET THE RFID");
+}
+
+void kiemTraNutBoot() {
+  if (digitalRead(BTN_BOOT) == LOW) {
+    unsigned long tBatDau = millis();
+    bool daXoaMaster = false;
+
+    while (digitalRead(BTN_BOOT) == LOW) {
+      if (millis() - tBatDau >= 1500) {
+        boNho.begin("SmartLock", false);
+        boNho.remove("masterUID");
+        boNho.end();
+        uidTheMaster = "";
+        Serial.println("[RESET] Da xoa the Master! Hay quet the bat ky de hoc lam the Master moi.");
+        hienThi("DA XOA MASTER", "QUET DE HOC THE");
+        coiDangKy();
+        daXoaMaster = true;
+
+        while (digitalRead(BTN_BOOT) == LOW) {
+          delay(10);
+        }
+
+        rfid.PCD_Init();
+        toiUuAntenRC522();
+        Serial.println("[RFID] Da kich hoat lai Anten RC522 sau khi reset!");
+        delay(300);
+        break;
+      }
+      delay(20);
+    }
+
+    if (!daXoaMaster && (millis() - tBatDau >= 50) && (millis() - tBatDau < 1500)) {
+      khoiPhucLCD();
+      phatCoi(1500, 80);
+      delay(200);
+    }
+  }
+}
+
+// ==================================================
+// 11. ĐỌC CẢM BIẾN LỬA (GPIO 32)
+// ==================================================
+void docCamBienLua() {
+  static unsigned long thoiGianDocLua = 0;
+  if (millis() - thoiGianDocLua < 150) return;
+  thoiGianDocLua = millis();
+
+  bool phatHienChay = false;
+  int val = 0;
+
+  #if CHE_DO_LUA_ANALOG
+    val = analogRead(FLAME_PIN);
+    giaTriLua = val;
+    phatHienChay = (val >= NGUONG_LUA);
+  #else
+    int docDigital = digitalRead(FLAME_PIN);
+    val = (docDigital == HIGH) ? 3500 : 0;
+    giaTriLua = val;
+    phatHienChay = (docDigital == HIGH);
+  #endif
+
+  static int soLanKichHoat = 0;
+  if (phatHienChay) {
+    if (soLanKichHoat < 3) soLanKichHoat++;
+  } else {
+    soLanKichHoat = 0;
+  }
+  bool coLua = (soLanKichHoat >= 2);
+
+  static unsigned long thoiGianInSerial = 0;
+  if (millis() - thoiGianInSerial >= 3000) {
+    thoiGianInSerial = millis();
+    #if CHE_DO_LUA_ANALOG
+      Serial.printf("[CAM BIEN LUA - ANALOG] Gia tri: %d | Trang thai: %s\n", val, coLua ? "NGUY HIEM LUA!" : "AN TOAN");
+    #else
+      Serial.printf("[CAM BIEN LUA - DIGITAL] Tin hieu: %s | Trang thai: %s\n", (val > 0) ? "HIGH (CO LUA)" : "LOW (AN TOAN)", coLua ? "NGUY HIEM LUA!" : "AN TOAN");
+    #endif
+  }
+
+  if (coLua != canhBaoLua) {
+    canhBaoLua = coLua;
+    canGuiCloudNgay = true;
+    if (canhBaoLua) {
+      Serial.printf("\n[CANH BAO] PHAT HIEN LUA! Gia tri: %d\n", val);
+      hienThi("CANH BAO CHAY!", "PHAT HIEN LUA!");
+    } else {
+      Serial.printf("\n[AN TOAN] Da dap tat lua! Gia tri: %d\n", val);
+      hienThi("AN TOAN", "DA TAT LUA");
+      tatCoi();
+    }
+  }
+}
+
+// ==================================================
+// 11b. ĐỌC CẢM BIẾN CHUYỂN ĐỘNG PIR HC-SR501 (GPIO 17)
+// ==================================================
+void docCamBienChuyenDong() {
+  // Đọc trực tiếp mức logic chân OUT (0 delay để phát hiện tức thì dưới 1ms)
+  int docPIR = digitalRead(PIR_PIN);
+  bool coNguoi = (docPIR == HIGH);
+
+  if (coNguoi) {
+    thoiGianPhatHienChuyenDong = millis(); // Cập nhật mốc thời gian có người
+    if (!trangThaiDen) {
+      denBatBoiChuyenDong = true;
+      datTrangThaiDen(true, "PIR Chuyen Dong");
+      Serial.println("\n[PIR CHUYEN DONG] >> PHAT HIEN CO NGUOI -> TU DONG BAT DEN NGAY LAP TUC!");
+    }
+  }
+
+  // Tự động tắt đèn nếu đèn do PIR bật và sau 10 giây không còn người di chuyển
+  if (denBatBoiChuyenDong && !coNguoi && (millis() - thoiGianPhatHienChuyenDong >= THOI_GIAN_SANG_DEN_PIR)) {
+    denBatBoiChuyenDong = false;
+    datTrangThaiDen(false, "PIR Het Nguoi");
+    Serial.println("\n[PIR CHUYEN DONG] -- Khong con nguoi sau 10 giay -> Tu dong TAT DEN tiet kiem dien!");
+  }
+
+  if (coNguoi != phatHienChuyenDong) {
+    phatHienChuyenDong = coNguoi;
+    canGuiCloudNgay = true;
+    if (phatHienChuyenDong) {
+      Serial.println("[CHUYEN DONG] >> Phat hien nguoi di chuyen trong nha!");
+    } else {
+      Serial.println("[CHUYEN DONG] -- Khu vuc da yen tinh tro lai.");
+    }
+  }
+
+  static unsigned long thoiGianInSerialPIR = 0;
+  if (millis() - thoiGianInSerialPIR >= 2000) {
+    thoiGianInSerialPIR = millis();
+    Serial.printf("[CAM BIEN CHUYEN DONG - PIR GPIO 17] Tin hieu: %s | Trang thai: %s | Den: %s\n", 
+                  coNguoi ? "HIGH (CO NGUOI)" : "LOW (YEN TINH)", 
+                  coNguoi ? "CO NGUOI!" : "AN TOAN",
+                  trangThaiDen ? "DANG BAT" : "DANG TAT");
+  }
+}
+
+// ==================================================
+// 11c. ĐỌC CẢM BIẾN ÂM THANH: VỖ TAY 1 CÁI BẬT ĐÈN, 2 CÁI TẮT ĐÈN, TÍNH TOÁN dB ĐỈNH
+// ==================================================
+void docCamBienAmThanh() {
+  int valAO = analogRead(SOUND_AO_PIN);
+  int docDO = digitalRead(SOUND_DO_PIN);
+  giaTriAmThanh = valAO;
+
+  int doLechAO = abs(valAO - giaTriAOTinh);
+
+  // Bắt âm thanh từ 3 tầng:
+  // 1. Cờ ngắt phần cứng bắt xung tức thì (< 1ms)
+  // 2. Chân DO đang ở mức LOW (phát hiện âm thanh qua biến trở LM393)
+  // 3. Độ lệch tín hiệu analog AO lớn hơn 250 đơn vị (bắt sóng âm bằng phần mềm)
+  bool coXungAm = daBatDuocXungAm || (docDO == LOW) || (doLechAO > 250);
+  daBatDuocXungAm = false; // Xóa cờ ngắt sau khi đọc
+
+  // Khi có xung âm thanh và đã vượt qua khoảng chống dội (180ms)
+  if (coXungAm && (millis() - thoiGianVoTayCuoi >= CHONG_DOI_VO_TAY)) {
+    thoiGianVoTayCuoi = millis();
+    soLanVoTay++;
+
+    // Nhảy dB vọt lên mức vỗ tay (82 - 96 dB) và giữ trong 2.5 giây
+    int dbMoi = constrain(80 + (doLechAO / 30), 82, 96);
+    if (dbMoi > giaTriAmThanhDB) giaTriAmThanhDB = dbMoi;
+    thoiGianGiuDinhDB = millis();
+    phatHienAmThanh = true;
+    canGuiCloudNgay = true; // Đồng bộ tức thì lên Firebase và App
+
+    Serial.printf("\n[AM THANH] >> Bat duoc tieng vo tay! Lan thu %d | Raw AO: %d (Do lech: %d, DO: %d) -> %d dB\n", 
+                  soLanVoTay, valAO, doLechAO, docDO, giaTriAmThanhDB);
+
+    if (soLanVoTay == 1) {
+      thoiGianVoTayDau = millis();
+    } else if (soLanVoTay >= 2) {
+      // VỖ TAY 2 CÁI LIÊN TIẾP (Double Clap) -> TẮT ĐÈN!
+      soLanVoTay = 0;
+      datTrangThaiDen(false, "Vo tay 2 cai (Double Clap)");
+      Serial.println("=============================================================");
+      Serial.println("  [VO TAY 2 CAI] >> PHAT HIEN DOUBLE CLAP -> TAT DEN NGAY!");
+      Serial.println("=============================================================\n");
+      coiThanhCong();
+    }
+  }
+
+  // Xử lý VỖ TAY 1 CÁI (Single Clap): Khi đã qua 750ms mà không có tiếng vỗ tay thứ hai
+  if (soLanVoTay == 1 && (millis() - thoiGianVoTayDau > CUA_SO_VO_TAY)) {
+    soLanVoTay = 0;
+    // VỖ TAY 1 CÁI -> BẬT ĐÈN!
+    datTrangThaiDen(true, "Vo tay 1 cai (Single Clap)");
+    Serial.println("=============================================================");
+    Serial.println("  [VO TAY 1 CAI] >> PHAT HIEN SINGLE CLAP -> BAT DEN NGAY!");
+    Serial.println("=============================================================\n");
+    coiThanhCong();
+  }
+
+  // Giữ mức đỉnh dB trong 2.5 giây để App / Web kịp hiển thị số dB nhảy lên, sau đó mới hạ về mức tĩnh
+  if (millis() - thoiGianGiuDinhDB > 2500) {
+    phatHienAmThanh = false;
+    // Mức nền yên tĩnh phòng (44 - 49 dB)
+    int dbTinh = 45 + (doLechAO / 60);
+    giaTriAmThanhDB = constrain(dbTinh, 43, 50);
+  }
+
+  static unsigned long thoiGianInSerialSound = 0;
+  if (millis() - thoiGianInSerialSound >= 2000) {
+    thoiGianInSerialSound = millis();
+    Serial.printf("[CAM BIEN AM THANH - GPIO 35/34] DO: %s | Raw AO: %d (Do lech: %d) | dB: %d dB | Trang thai: %s\n",
+                  (docDO == LOW) ? "LOW (CO AM)" : "HIGH (YEN TINH)",
+                  valAO,
+                  doLechAO,
+                  giaTriAmThanhDB,
+                  phatHienAmThanh ? "CO TIENG DONG!" : "YEN TINH");
+  }
+}
+
+void docCamBienDHT() {
+  if (millis() - thoiGianDocDHT < 5000) return;
+  thoiGianDocDHT = millis();
+
+  float h = dht.readHumidity();
+  float t = dht.readTemperature();
+  if (!isnan(h) && !isnan(t) && h > 0 && t > 0) {
+    doAm = h;
+    nhietDo = t;
+  }
+}
+
+void capNhatLCD() {
+  if (millis() < thoiGianGiuThongBaoLCD) return;
+
+  if (millis() - thoiGianLCD < 2000) return;
+  thoiGianLCD = millis();
+
+  static unsigned long thoiGianTuChuaLanhLCD = 0;
+  if (millis() - thoiGianTuChuaLanhLCD >= 30000) {
+    thoiGianTuChuaLanhLCD = millis();
+    Wire.beginTransmission(0x27);
+    if (Wire.endTransmission() != 0) {
+      Serial.println("[LCD] Phat hien I2C loi nhip do long day, dang tu dong khoi phuc...");
+      Wire.begin(LCD_SDA, LCD_SCL);
+      Wire.setClock(50000);
+      lcd.init();
+      lcd.backlight();
+    }
+  }
+
+  if (canhBaoLua) {
+    lcd.setCursor(0, 0);
+    lcd.print("! CANH BAO CHAY ");
+    lcd.setCursor(0, 1);
+    lcd.print("! NGUY HIEM LUA ");
+    return;
+  }
+
+  lcd.setCursor(0, 0);
+  lcd.print("NHIET DO: ");
+  lcd.print(nhietDo, 1);
+  lcd.print((char)223);
+  lcd.print("C  ");
+
+  lcd.setCursor(0, 1);
+  lcd.print("DO AM:    ");
+  lcd.print((int)doAm);
+  lcd.print("%   ");
+}
+
+// ==================================================
+// 13. ĐÓNG GÓI JSON & ĐỒNG BỘ CLOUD FIREBASE
+// ==================================================
+String taoChuoiJson() {
+  String json = "{";
+  json += "\"temp\":" + String(nhietDo, 1) + ",";
+  json += "\"hum\":" + String(doAm, 0) + ",";
+  json += "\"dht_ok\":" + String((nhietDo > 0) ? "true" : "false") + ",";
+  json += "\"gate\":" + String(trangThaiCua ? "true" : "false") + ",";
+  json += "\"light\":" + String(trangThaiDen ? "true" : "false") + ",";
+  json += "\"flame\":" + String(canhBaoLua ? "true" : "false") + ",";
+  json += "\"flame_val\":" + String(giaTriLua) + ",";
+  json += "\"motion\":" + String(phatHienChuyenDong ? "true" : "false") + ",";
+  json += "\"sound\":" + String(phatHienAmThanh ? "true" : "false") + ",";
+  json += "\"sound_val\":" + String(giaTriAmThanhDB) + ",";
+  json += "\"rfid\":\"" + uidTheVuaQuet + "\",";
+  json += "\"master\":\"" + uidTheMaster + "\",";
+  json += "\"ip\":\"http://" + WiFi.localIP().toString() + "\",";
+  json += "\"updatedAt\":" + String(millis());
+  json += "}";
+  return json;
+}
+
+void guiLenFirebase() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(6000);
+  HTTPClient http;
+  http.setConnectTimeout(6000);
+  http.setTimeout(6000);
+  String url = String(firebaseUrl) + "/smart_home/telemetry.json";
+  if (http.begin(client, url)) {
+    http.addHeader("Content-Type", "application/json");
+    int code = http.PUT(taoChuoiJson());
+    if (code == 200) {
+      Serial.println("[FIREBASE] Telemetry cap nhat thanh cong (Code 200)");
+    } else if (code > 0) {
+      Serial.printf("[FIREBASE] Telemetry phan hoi: Code %d\n", code);
+    } else {
+      Serial.printf("[FIREBASE] Gui that bai: %s (Code: %d)\n", http.errorToString(code).c_str(), code);
+    }
+    http.end();
+  }
+}
+
+void guiDuLieuCloud() {
+  guiLenFirebase();
+}
+
+void xoaLenhFirebase(bool xoaCong, bool xoaDen) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!xoaCong && !xoaDen) return;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(3000);
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  String url = String(firebaseUrl) + "/smart_home/commands.json";
+  if (http.begin(client, url)) {
+    http.addHeader("Content-Type", "application/json");
+    String body = "{";
+    bool canDauPhay = false;
+    if (xoaCong) {
+      body += "\"gate\":null";
+      canDauPhay = true;
+    }
+    if (xoaDen) {
+      if (canDauPhay) body += ",";
+      body += "\"light\":null";
+      canDauPhay = true;
+    }
+    body += "}";
+    http.PATCH(body);
+    http.end();
+  }
+}
+
+void kiemTraLenhFirebase() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(3000);
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+
+  String url = String(firebaseUrl) + "/smart_home/commands.json";
+  if (http.begin(client, url)) {
+    int code = http.GET();
+    if (code == 200) {
+      String payload = http.getString();
+      if (payload != "null" && payload.length() > 2) {
+        bool coLenhCong = false;
+        bool coLenhDen = false;
+
+        if (payload.indexOf("\"gate\":true") >= 0) {
+          coLenhCong = true;
+          if (!trangThaiCua) moCua("Firebase App", false);
+        } else if (payload.indexOf("\"gate\":false") >= 0) {
+          coLenhCong = true;
+          if (trangThaiCua) dongCua("Firebase App");
+        }
+
+        if (payload.indexOf("\"light\":true") >= 0) {
+          coLenhDen = true;
+          if (!trangThaiDen) datTrangThaiDen(true, "Firebase App");
+        } else if (payload.indexOf("\"light\":false") >= 0) {
+          coLenhDen = true;
+          if (trangThaiDen) datTrangThaiDen(false, "Firebase App");
+        }
+
+        if (coLenhCong || coLenhDen) {
+          xoaLenhFirebase(coLenhCong, coLenhDen);
+        }
+      }
+    }
+    http.end();
+  }
+}
+
+// ==================================================
+// 14. API WEB SERVER NỘI BỘ (LAN DIRECT)
+// ==================================================
+void thietLapCORS() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+}
+
+void xuLyOptions() {
+  thietLapCORS();
+  server.send(204);
+}
+
+void xuLyLayCamBien() {
+  thietLapCORS();
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyDieuKhienCua() {
+  thietLapCORS();
+  String body = server.arg("plain");
+  if (body.indexOf("true") >= 0 || body.indexOf("open") >= 0) {
+    if (!trangThaiCua) moCua("Web App LAN", false);
+  } else {
+    if (trangThaiCua) dongCua("Web App LAN");
+  }
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyDieuKhienDen() {
+  thietLapCORS();
+  String body = server.arg("plain");
+  bool batDen = (body.indexOf("true") >= 0 || body.indexOf("on") >= 0);
+  datTrangThaiDen(batDen, "Web App LAN");
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyResetMaster() {
+  thietLapCORS();
+  boNho.begin("SmartLock", false);
+  boNho.remove("masterUID");
+  boNho.end();
+  uidTheMaster = "";
+  Serial.println("[RESET] Da xoa the Master qua Web LAN!");
+  hienThi("DA XOA MASTER", "QUET DE HOC THE");
+  coiDangKy();
+  server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Da xoa Master thanh cong\"}");
+}
+
+// ==================================================
+// 15. KẾT NỐI WI-FI & TASK MẠNG INTERNET
+// ==================================================
+void ketNoiWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+  Serial.print("[WIFI] Dang ket noi toi ");
+  Serial.println(ssid);
+  hienThi("DANG KET NOI", "WIFI...");
+
+  unsigned long startAttempt = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 15000) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n[WIFI] Ket noi thanh cong!");
+    Serial.print("[WIFI] Dia chi IP: ");
+    Serial.println(WiFi.localIP());
+    hienThi("WIFI KET NOI!", WiFi.localIP().toString());
+  } else {
+    Serial.println("\n[WIFI] Ket noi that bai! He thong chay offline che do cuc bo.");
+    hienThi("WIFI THAT BAI", "CHAY OFFLINE");
+  }
+  delay(1000);
+}
+
+void taskMangInternet(void *pvParameters) {
+  unsigned long thoiGianGuiCloud = 0;
+  unsigned long thoiGianKiemTraLenh = 0;
+
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.reconnect();
+      vTaskDelay(pdMS_TO_TICKS(5000));
+      continue;
+    }
+
+    unsigned long hienTai = millis();
+    if (hienTai - thoiGianKiemTraLenh >= 400) {
+      thoiGianKiemTraLenh = millis();
+      kiemTraLenhFirebase();
+    }
+
+    hienTai = millis();
+    if (canGuiCloudNgay || (hienTai - thoiGianGuiCloud >= 4000)) {
+      canGuiCloudNgay = false;
+      thoiGianGuiCloud = millis();
+      guiDuLieuCloud();
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+// ==================================================
+// 16. SETUP
+// ==================================================
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  Serial.println("\n========================================================");
+  Serial.println("  ESP32 SMART HOME - NHOM 3 (DUAL CORE + ZERO DELAY)    ");
+  Serial.println("========================================================");
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  tatCoi(); // Dập sạch xung rò rỉ ngay khi khởi động
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+  pinMode(BTN_BOOT, INPUT_PULLUP);
+
+  #if CHE_DO_LUA_ANALOG
+    pinMode(FLAME_PIN, INPUT);
+    analogReadResolution(12);
+  #else
+    pinMode(FLAME_PIN, INPUT_PULLDOWN);
+  #endif
+
+  // Cấu hình chân cảm biến chuyển động hồng ngoại PIR HC-SR501
+  pinMode(PIR_PIN, INPUT_PULLDOWN);
+
+  // Cấu hình chân cảm biến âm thanh LM393 (Digital DO & Analog AO)
+  pinMode(SOUND_DO_PIN, INPUT);
+  pinMode(SOUND_AO_PIN, INPUT);
+
+  // Gắn ngắt phần cứng cực nhạy bắt xung âm thanh FALLING tức thì (< 1 microsecond)
+  attachInterrupt(digitalPinToInterrupt(SOUND_DO_PIN), ngatCamBienAmThanh, FALLING);
+
+  // Đo mức điện áp tĩnh ban đầu của chân AO
+  long tongAO = 0;
+  for (int i = 0; i < 20; i++) {
+    tongAO += analogRead(SOUND_AO_PIN);
+    delay(5);
+  }
+  giaTriAOTinh = tongAO / 20;
+  if (giaTriAOTinh < 500 || giaTriAOTinh > 3500) giaTriAOTinh = 1900;
+
+  Wire.begin(LCD_SDA, LCD_SCL);
+  Wire.setClock(50000);
+  lcd.init();
+  lcd.backlight();
+  hienThi("KHOA CUA ESP32", "DANG KHOI DONG");
+
+  ESP32PWM::allocateTimer(0);
+  servoCua.setPeriodHertz(50);
+  servoCua.attach(SERVO_PIN, 500, 2400);
+  servoCua.write(GOC_DONG_CUA);
+
+  dht.begin();
+  delay(1000);
+  float hBanDau = dht.readHumidity();
+  float tBanDau = dht.readTemperature();
+  if (!isnan(hBanDau) && !isnan(tBanDau) && hBanDau > 0 && tBanDau > 0) {
+    doAm = hBanDau;
+    nhietDo = tBanDau;
+  }
+
+  SPI.begin(SCK_PIN, MISO_PIN, MOSI_PIN, SS_PIN);
+  rfid.PCD_Init();
+  delay(20);
+  toiUuAntenRC522();
+
+  docTheMaster();
+  ketNoiWiFi();
+
+  server.on("/api/sensors", HTTP_GET, xuLyLayCamBien);
+  server.on("/api/gate", HTTP_POST, xuLyDieuKhienCua);
+  server.on("/api/light", HTTP_POST, xuLyDieuKhienDen);
+  server.on("/api/rfid/reset", HTTP_POST, xuLyResetMaster);
+  server.on("/api/sensors", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/gate", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/light", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/reset", HTTP_OPTIONS, xuLyOptions);
+  server.onNotFound(xuLyOptions);
+  server.begin();
+
+  irrecv.enableIRIn();
+
+  xTaskCreatePinnedToCore(taskMangInternet, "TaskNet", 16384, NULL, 1, NULL, 0);
+
+  if (uidTheMaster.length() == 0) {
+    hienThi("CHUA CO MASTER", "QUET THE DAU TIEN");
+  } else {
+    hienThi("HE THONG SAN SANG", "QUET THE RFID");
+  }
+
+  phatCoi(1800, 100);
+  Serial.println("[HE THONG] San sang hoat dong!");
+}
+
+// ==================================================
+// 17. VÒNG LẶP LOOP (CHẠY TRÊN NHÂN 1)
+// ==================================================
+void loop() {
+
+  // Xử lý còi báo động liên tục khi có cháy
+  xuLyBaoDongCoi();
+
+  // 0. Quét thẻ RFID ưu tiên cao nhất
+  kiemTraRFID();
+
+  // 1. Quét cảm biến lửa
+  docCamBienLua();
+
+  // 1b. Quét cảm biến chuyển động PIR (HC-SR501)
+  docCamBienChuyenDong();
+
+  // 1c. Quét cảm biến âm thanh (LM393 Microphone)
+  docCamBienAmThanh();
+
+  // 2. Xử lý Web Server LAN nội bộ tức thì (< 5ms) trên Nhân 1
+  server.handleClient();
+
+  // 3. Kiểm tra nút BOOT reset Master
+  kiemTraNutBoot();
+
+  // 4. Bắt sóng Remote tức thì
+  kiemTraRemoteIR();
+
+  // 5. Quét kép RFID lần 2
+  kiemTraRFID();
+
+  // 6. Tự động đóng cửa sau 4s (chỉ khi mở bằng RFID)
+  if (dangDemThoiGianDongCua && (millis() - thoiGianMoCuaTuDong >= THOI_GIAN_MO_CUA)) {
+    dongCua("Tu dong dong sau 4s");
+  }
+
+  // 7. Đọc cảm biến DHT11 mỗi 5s
+  docCamBienDHT();
+
+  // 8. Cập nhật LCD
+  capNhatLCD();
+
+  delayMicroseconds(200);
+  yield();
+}

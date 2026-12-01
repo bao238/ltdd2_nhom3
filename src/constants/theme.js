@@ -1,30 +1,30 @@
 // ====================================================================
-// BẢNG MÀU & THIẾT KẾ HIỆN ĐẠI (IMPECCABLE MODERN LIGHT DESIGN SYSTEM)
-// Tối ưu độ tương phản chuẩn WCAG AAA, giao diện sáng sủa, sắc nét và thanh lịch
+// HỆ THỐNG THIẾT KẾ MOBILE SMART HOME (MODERN LIGHT • APPLE HOME STYLE)
+// Tối ưu độ tương phản cao, bo góc mềm mại, đổ bóng tinh tế trên App & Web
 // ====================================================================
 
 export const COLORS = {
-  // Nhóm màu nhận diện thương hiệu chính (Brand & Primary)
-  primary: '#2563EB',        // Xanh dương chủ đạo (Blue 600 - tương phản cao)
+  // Màu thương hiệu chính (Brand & Primary)
+  primary: '#2563EB',        // Xanh dương chủ đạo (Blue 600)
   primaryLight: '#3B82F6',   // Xanh sáng (Blue 500)
   primaryDark: '#1D4ED8',    // Xanh đậm (Blue 700)
   primaryMuted: '#EFF6FF',   // Nền tag xanh nhạt (Blue 50)
   primaryBorder: '#BFDBFE',  // Viền xanh nhạt (Blue 200)
 
-  // Nhóm màu phụ trợ (Secondary & Accent)
-  secondary: '#0D9488',      // Xanh mòng két (Teal 600)
+  // Màu phụ trợ (Secondary & Accent)
+  secondary: '#0D9488',      // Xanh ngọc (Teal 600)
   secondaryLight: '#14B8A6',
   secondaryMuted: '#F0FDFA',
   secondaryBorder: '#99F6E4',
 
-  accent: '#4F46E5',         // Tím chàm cao cấp (Indigo 600)
+  accent: '#4F46E5',         // Tím chàm (Indigo 600)
   accentMuted: '#EEF2FF',
   accentBorder: '#C7D2FE',
 
-  // Nhóm màu trạng thái ngữ nghĩa chuẩn WCAG AAA (Semantic Status)
+  // Màu trạng thái ngữ nghĩa (Semantic Status)
   success: '#059669',        // Xanh lá an toàn (Emerald 600)
   successLight: '#10B981',
-  successMuted: '#ECFDF5',   // Nền xanh an toàn dịu mắt (Emerald 50)
+  successMuted: '#ECFDF5',   // Nền xanh dịu (Emerald 50)
   successBorder: '#A7F3D0',
 
   warning: '#D97706',        // Cam vàng cảnh báo (Amber 600)
@@ -34,46 +34,53 @@ export const COLORS = {
 
   danger: '#DC2626',         // Đỏ nguy hiểm (Red 600)
   dangerLight: '#EF4444',
-  dangerMuted: '#FEF2F2',    // Nền đỏ báo động nhạt (Red 50)
+  dangerMuted: '#FEF2F2',    // Nền đỏ nhạt (Red 50)
   dangerBorder: '#FECACA',
 
   info: '#0284C7',           // Xanh biển thông tin (Sky 600)
   infoLight: '#0EA5E9',
-  infoMuted: '#F0F9FF',      // Nền thông tin nhạt (Sky 50)
+  infoMuted: '#F0F9FF',
   infoBorder: '#BAE6FD',
 
-  // Nhóm màu cảm biến phần cứng thực tế
-  water: '#0284C7',          // Cảm biến nước (Sky 600)
+  // Màu riêng cho từng loại thiết bị & cảm biến
+  water: '#0284C7',
   waterLight: '#E0F2FE',
-  sound: '#D97706',          // Cảm biến âm thanh (Amber 600)
-  soundLight: '#FEF3C7',
-  temperature: '#E11D48',    // Cảm biến nhiệt độ (Rose 600)
+  sound: '#DB2777',          // Hồng tím âm thanh (Pink 600)
+  soundLight: '#FCE7F3',
+  temperature: '#E11D48',    // Đỏ hồng nhiệt độ (Rose 600)
   temperatureLight: '#FFE4E6',
-  humidity: '#0284C7',       // Cảm biến độ ẩm (Sky 600)
+  humidity: '#0284C7',       // Xanh ẩm (Sky 600)
   humidityLight: '#E0F2FE',
-  gate: '#4F46E5',           // Cổng ra vào an ninh (Indigo 600)
+  gate: '#4F46E5',           // Cổng an ninh (Indigo 600)
   gateLight: '#EEF2FF',
+  lightBulb: '#CA8A04',      // Đèn chiếu sáng (Yellow 600)
+  lightBulbBg: '#FEF9C3',
+  flame: '#EA580C',          // Cảm biến lửa (Orange 600)
+  flameLight: '#FFEDD5',
+  motion: '#7C3AED',         // Chuyển động PIR (Violet 600)
+  motionLight: '#EDE9FE',
 
-  // Hệ màu nền sáng sủa, sạch sẽ, chuẩn giao diện Modern Light
-  background: '#F8FAFC',     // Nền toàn trang sáng tinh tế (Slate 50 - không gây chói mắt)
-  cardBg: '#FFFFFF',         // Nền thẻ Card màu trắng tinh khiết
-  cardBgHover: '#F1F5F9',    // Nền thẻ khi hover (Slate 100)
-  cardSubtle: '#F8FAFC',     // Nền khối phụ bên trong thẻ
+  // Hệ màu nền sáng tinh tế kiểu iOS / Apple Home
+  desktopBackdrop: '#E8EEF5', // Nền ngoài khung mobile khi xem trên trình duyệt PC
+  background: '#F3F6FA',      // Nền chính bên trong App di động
+  cardBg: '#FFFFFF',          // Nền thẻ Card trắng tinh khiết
+  cardBgHover: '#F8FAFC',
+  cardSubtle: '#F8FAFC',      // Nền khối con bên trong thẻ
   surface: '#FFFFFF',
-  border: '#E2E8F0',         // Viền thẻ xám nhạt tinh tế 1px (Slate 200)
-  borderLight: '#F1F5F9',    // Viền phân tách nhẹ (Slate 100)
-  borderFocus: '#93C5FD',    // Viền khi được chọn (Blue 300)
+  border: '#E5EAF2',          // Viền mảnh 1px tinh tế
+  borderLight: '#F1F5F9',
+  borderFocus: '#93C5FD',
 
-  // Phông chữ độ tương phản cao vượt chuẩn WCAG AAA (> 7:1)
-  textPrimary: '#0F172A',    // Chữ tiêu đề và nội dung chính: Đen than (Slate 900)
-  textSecondary: '#475569',  // Chữ phụ, mô tả: Xám than đậm (Slate 600)
-  textMuted: '#64748B',      // Chữ nhãn thời gian, icon mờ: Xám Slate 500 (rõ ràng, không bị chìm)
-  textInverse: '#FFFFFF',    // Chữ màu trắng trên nền tối/nút bấm
+  // Hệ màu chữ tương phản cao
+  textPrimary: '#0F172A',     // Slate 900
+  textSecondary: '#475569',   // Slate 600
+  textMuted: '#64748B',       // Slate 500
+  textInverse: '#FFFFFF',
 
-  // Các tiện ích màu cơ bản
+  // Cơ bản
   white: '#FFFFFF',
   black: '#000000',
-  overlay: 'rgba(15, 23, 42, 0.45)', // Lớp phủ mờ modal
+  overlay: 'rgba(15, 23, 42, 0.45)',
 };
 
 export const SIZES = {
@@ -85,33 +92,34 @@ export const SIZES = {
   xxl: 24,
   xxxl: 32,
   radiusSm: 10,
-  radiusMd: 14,
-  radiusLg: 18,
-  radiusXl: 24,
+  radiusMd: 16,
+  radiusLg: 20,
+  radiusXl: 26,
   radiusFull: 9999,
+  mobileMaxWidth: 430, // Chiều rộng chuẩn của khung App di động trên Web Desktop
 };
 
-// Hiệu ứng bóng đổ thanh lịch, mềm mại cho giao diện sáng trên cả iOS và Android
+// Hiệu ứng bóng đổ mượt mà chuẩn Mobile App
 export const SHADOWS = {
   small: {
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
-    shadowRadius: 4,
+    shadowRadius: 6,
     elevation: 2,
   },
   medium: {
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.07,
-    shadowRadius: 10,
-    elevation: 3,
+    shadowRadius: 12,
+    elevation: 4,
   },
   large: {
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
+    elevation: 8,
   },
 };

@@ -220,6 +220,9 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetContainer: {
+    width: '100%',
+    maxWidth: SIZES.mobileMaxWidth,
+    alignSelf: 'center',
     backgroundColor: COLORS.cardBg, // Nền trắng sáng tinh tế
     borderTopLeftRadius: SIZES.radiusXl,
     borderTopRightRadius: SIZES.radiusXl,

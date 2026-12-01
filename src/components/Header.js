@@ -1,36 +1,44 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, SIZES, SHADOWS } from '../constants/theme';
+import { COLORS, SIZES } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
+import ScalePressable from './ScalePressable';
 
-export default function Header({ title, subtitle, onOpenAlerts, onOpenSettings }) {
-  // Lấy trạng thái kết nối thực tế từ ngữ cảnh IoT
-  const { isHardwareConnected, connectionSource, alerts } = useIoT();
+/**
+ * Header đồng nhất chuẩn Mobile Smart Home App cho mọi màn hình.
+ */
+function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
+  const { isHardwareConnected, connectionSource, lastSyncLatencyMs, alerts } = useIoT();
 
-  // Đếm số lượng thông báo nguy hiểm hoặc cảnh báo chưa xem
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;
+
+  const badgeLabel = isHardwareConnected
+    ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
+      ? `LAN ${lastSyncLatencyMs}ms`
+      : connectionSource || 'Cloud Live'
+    : 'Chờ thiết bị';
 
   return (
     <View style={styles.container}>
-      {/* Khung giới hạn độ rộng để thẳng hàng chuẩn với nội dung ở giữa trên màn hình Web PC */}
       <View style={styles.innerContainer}>
-        {/* Cụm Tiêu Đề bên trái: Lời chào/Thương hiệu + Tiêu đề trang to rõ */}
+        {/* Cụm tiêu đề bên trái */}
         <View style={styles.titleColumn}>
           <View style={styles.brandRow}>
             <View style={styles.brandDot} />
             <Text style={styles.subtitle} numberOfLines={1}>
-              {subtitle || 'HỆ THỐNG IOT • NHÓM 3'}
+              {subtitle || 'NHÀ THÔNG MINH • NHÓM 3'}
             </Text>
           </View>
           <Text style={styles.title} numberOfLines={1}>
-            {title || 'Bảng Điều Khiển'}
+            {title || 'Trang Chủ'}
           </Text>
         </View>
 
-        {/* Cụm Tiện Ích bên phải: Huy hiệu kết nối Cloud + Nút Chuông + Nút Cài đặt */}
+        {/* Cụm tiện ích bên phải */}
         <View style={styles.actionsCluster}>
-          {/* Badge trạng thái kết nối phần cứng Cloud tinh gọn */}
+          {rightSlot}
+
           <View
             style={[
               styles.connectionBadge,
@@ -43,17 +51,22 @@ export default function Header({ title, subtitle, onOpenAlerts, onOpenSettings }
                 { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
               ]}
             />
-            <Text style={styles.connectionText} numberOfLines={1}>
-              {isHardwareConnected ? (connectionSource || 'Firebase') : 'Chờ thiết bị'}
+            <Text
+              style={[
+                styles.connectionText,
+                { color: isHardwareConnected ? '#065F46' : '#991B1B' },
+              ]}
+              numberOfLines={1}
+            >
+              {badgeLabel}
             </Text>
           </View>
 
-          {/* Nút Chuông cảnh báo có huy hiệu đếm */}
           {onOpenAlerts && (
-            <TouchableOpacity
+            <ScalePressable
               style={styles.circleButton}
               onPress={onOpenAlerts}
-              activeOpacity={0.7}
+              scaleTo={0.9}
             >
               <Ionicons name="notifications-outline" size={18} color={COLORS.textPrimary} />
               {unreadAlerts > 0 && (
@@ -63,18 +76,17 @@ export default function Header({ title, subtitle, onOpenAlerts, onOpenSettings }
                   </Text>
                 </View>
               )}
-            </TouchableOpacity>
+            </ScalePressable>
           )}
 
-          {/* Nút Cài đặt nhanh */}
           {onOpenSettings && (
-            <TouchableOpacity
+            <ScalePressable
               style={styles.circleButton}
               onPress={onOpenSettings}
-              activeOpacity={0.7}
+              scaleTo={0.9}
             >
               <Ionicons name="settings-outline" size={17} color={COLORS.textPrimary} />
-            </TouchableOpacity>
+            </ScalePressable>
           )}
         </View>
       </View>
@@ -82,24 +94,24 @@ export default function Header({ title, subtitle, onOpenAlerts, onOpenSettings }
   );
 }
 
+export default React.memo(Header);
+
 const styles = StyleSheet.create({
   container: {
     width: '100%',
     backgroundColor: COLORS.cardBg,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
-    ...SHADOWS.small,
   },
   innerContainer: {
     width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: SIZES.lg,
     paddingTop: 10,
-    paddingBottom: 14,
+    paddingBottom: 12,
+    gap: 8,
   },
   titleColumn: {
     flex: 1,
@@ -121,11 +133,11 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: COLORS.primary,
-    letterSpacing: 0.8,
+    letterSpacing: 0.6,
     textTransform: 'uppercase',
   },
   title: {
-    fontSize: 23,
+    fontSize: 21,
     fontWeight: '800',
     color: COLORS.textPrimary,
     letterSpacing: -0.4,
@@ -133,12 +145,12 @@ const styles = StyleSheet.create({
   actionsCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
   },
   connectionBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: SIZES.radiusFull,
     borderWidth: 1,
@@ -158,9 +170,8 @@ const styles = StyleSheet.create({
     marginRight: 5,
   },
   connectionText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
+    fontSize: 10.5,
+    fontWeight: '800',
   },
   circleButton: {
     width: 34,

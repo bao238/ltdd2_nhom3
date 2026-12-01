@@ -10,6 +10,8 @@ export const IoTProvider = ({ children }) => {
   const [sensors, setSensors] = useState(INITIAL_SENSORS);
   // Trạng thái kiểm soát cổng ra vào (Động cơ Servo SG90 & Thẻ RFID RC522)
   const [gateState, setGateState] = useState(INITIAL_GATE_STATE);
+  // Trạng thái giàn phơi quần áo thông minh (Động cơ bước 28BYJ-48): false = Thu vào, true = Phơi ra ngoài
+  const [isClothesOut, setIsClothesOut] = useState(false);
   // Danh sách nhật ký cảnh báo và thông báo hệ thống
   const [alerts, setAlerts] = useState([
     {
@@ -57,11 +59,30 @@ export const IoTProvider = ({ children }) => {
     async function loadData() {
       const savedSensors = await StorageService.getSensors();
       if (savedSensors && Array.isArray(savedSensors) && savedSensors.length > 0) {
-        // Tự động lọc bỏ các cảm biến ảo không kết nối phần cứng (nước, âm thanh) từ phiên lưu trữ cũ
+        // Tự động lọc bỏ các cảm biến nước/mưa cũ
         const cleanSensors = savedSensors.filter(
-          s => s.id !== 'sensor_water' && s.id !== 'sensor_sound'
+          s => s.id !== 'sensor_rain' && s.id !== 'sensor_water' && s.type !== SENSOR_TYPES.WATER
         );
         if (cleanSensors.length > 0) {
+          // Đảm bảo cảm biến lửa (sensor_flame) luôn hiện diện
+          const hasFlame = cleanSensors.some(s => s.id === 'sensor_flame' || s.type === SENSOR_TYPES.FLAME);
+          if (!hasFlame) {
+            const defaultFlame = INITIAL_SENSORS.find(s => s.id === 'sensor_flame');
+            if (defaultFlame) cleanSensors.push(defaultFlame);
+          }
+          // Đảm bảo cảm biến chuyển động (sensor_motion) luôn hiện diện
+          const hasMotion = cleanSensors.some(s => s.id === 'sensor_motion' || s.type === SENSOR_TYPES.MOTION);
+          if (!hasMotion) {
+            const defaultMotion = INITIAL_SENSORS.find(s => s.id === 'sensor_motion');
+            if (defaultMotion) cleanSensors.push(defaultMotion);
+          }
+          // Đảm bảo cảm biến âm thanh (sensor_sound) luôn hiện diện
+          const hasSound = cleanSensors.some(s => s.id === 'sensor_sound' || s.type === SENSOR_TYPES.SOUND);
+          if (!hasSound) {
+            const defaultSound = INITIAL_SENSORS.find(s => s.id === 'sensor_sound');
+            if (defaultSound) cleanSensors.push(defaultSound);
+          }
+
           setSensors(cleanSensors);
         } else {
           setSensors(INITIAL_SENSORS);
@@ -169,7 +190,7 @@ export const IoTProvider = ({ children }) => {
         if (!isHttpsWeb && url) {
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 600);
+            const timeoutId = setTimeout(() => controller.abort(), 1200); // Tăng lên 1200ms để điện thoại kết nối Wi-Fi ổn định không bị timeout
             const response = await fetch(`${url}/api/sensors`, { signal: controller.signal });
             clearTimeout(timeoutId);
             if (response.ok) {
@@ -227,6 +248,11 @@ export const IoTProvider = ({ children }) => {
             }
           }
 
+          // Đồng bộ trạng thái giàn phơi đồ tự động (Động cơ bước 28BYJ-48) từ ESP32 / Firebase
+          if (data.roof !== undefined) {
+            setIsClothesOut(Boolean(data.roof));
+          }
+
           // Tự động lưu địa chỉ IP của ESP32 khi nhận được từ Firebase hoặc LAN
           if (data.ip && typeof data.ip === 'string' && data.ip.trim().length > 0) {
             const cleanIp = data.ip.trim();
@@ -251,11 +277,31 @@ export const IoTProvider = ({ children }) => {
             });
           }
 
-          // Cập nhật giá trị đo thực tế cho các cảm biến phần cứng (Nhiệt độ & Độ ẩm DHT11)
+          // Cập nhật giá trị đo thực tế cho các cảm biến phần cứng (Nhiệt độ & Độ ẩm DHT11, Cảm biến Lửa & Nước)
           // Áp dụng thuật toán so sánh (Diffing) để CHỈ render khi có thay đổi thật sự -> Khắc phục triệt để giật lag
           setSensors(prevSensors => {
-            let hasChanged = false;
-            const nextSensors = prevSensors.map(s => {
+            // Đảm bảo loại bỏ cảm biến mưa / nước nếu có từ cache cũ
+            let baseSensors = prevSensors.filter(
+              s => s.id !== 'sensor_rain' && s.id !== 'sensor_water' && s.type !== SENSOR_TYPES.WATER
+            );
+            const hasFlameInPrev = baseSensors.some(s => s.id === 'sensor_flame' || s.type === SENSOR_TYPES.FLAME);
+            if (!hasFlameInPrev) {
+              const defaultFlame = INITIAL_SENSORS.find(s => s.id === 'sensor_flame');
+              if (defaultFlame) baseSensors = [...baseSensors, defaultFlame];
+            }
+            const hasMotionInPrev = baseSensors.some(s => s.id === 'sensor_motion' || s.type === SENSOR_TYPES.MOTION);
+            if (!hasMotionInPrev) {
+              const defaultMotion = INITIAL_SENSORS.find(s => s.id === 'sensor_motion');
+              if (defaultMotion) baseSensors = [...baseSensors, defaultMotion];
+            }
+            const hasSoundInPrev = baseSensors.some(s => s.id === 'sensor_sound' || s.type === SENSOR_TYPES.SOUND);
+            if (!hasSoundInPrev) {
+              const defaultSound = INITIAL_SENSORS.find(s => s.id === 'sensor_sound');
+              if (defaultSound) baseSensors = [...baseSensors, defaultSound];
+            }
+
+            let hasChanged = !hasFlameInPrev || !hasMotionInPrev || !hasSoundInPrev;
+            const nextSensors = baseSensors.map(s => {
               let val = s.value;
               let status = s.status;
 
@@ -265,6 +311,25 @@ export const IoTProvider = ({ children }) => {
               } else if (s.type === SENSOR_TYPES.HUMIDITY && data.hum !== undefined) {
                 val = Number(data.hum);
                 status = val >= s.dangerThreshold ? 'Quá ẩm' : val >= s.warningThreshold ? 'Khá ẩm' : 'Thoải mái';
+              } else if ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') && (data.flame !== undefined || data.flame_val !== undefined)) {
+                val = Number(data.flame_val !== undefined ? data.flame_val : (data.flame ? 2500 : 0));
+                const isFire = Boolean(data.flame);
+                status = isFire ? 'Phát hiện LỬA!' : 'An toàn';
+              } else if ((s.type === SENSOR_TYPES.MOTION || s.id === 'sensor_motion') && data.motion !== undefined) {
+                const isMotion = Boolean(data.motion);
+                val = isMotion ? 1 : 0;
+                status = isMotion ? 'Phát hiện chuyển động!' : 'Bình thường';
+              } else if ((s.type === SENSOR_TYPES.SOUND || s.id === 'sensor_sound') && (data.sound !== undefined || data.sound_val !== undefined)) {
+                const isSound = Boolean(data.sound);
+                let soundDb = Number(data.sound_val);
+                if (isNaN(soundDb) || soundDb <= 0) {
+                  soundDb = isSound ? 85 : 48;
+                } else if (soundDb > 150) {
+                  // Nếu nhận raw analog ADC (1500 - 4000), quy đổi tương đối sang dải dB (45 - 98 dB)
+                  soundDb = Math.round(45 + Math.min(53, Math.max(0, (soundDb - 1500) / 25)));
+                }
+                val = soundDb;
+                status = (isSound || val >= 75) ? 'Phát hiện tiếng ồn / Vỗ tay!' : 'Yên tĩnh';
               }
 
               // Chỉ cập nhật object khi giá trị hoặc trạng thái thực sự thay đổi
@@ -280,7 +345,7 @@ export const IoTProvider = ({ children }) => {
                   history: updatedHistory,
                 };
 
-                if (val >= s.dangerThreshold) {
+                if (val >= s.dangerThreshold || (Boolean(data.flame) && (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'))) {
                   checkAndPushAlert(updatedSensor, 'danger');
                 }
 
@@ -368,6 +433,47 @@ export const IoTProvider = ({ children }) => {
           .then(() => clearTimeout(timeoutId))
           .catch(() => clearTimeout(timeoutId));
       } catch (e) {}
+    }
+  };
+
+  // Hàm điều khiển Giàn phơi quần áo thông minh (Động cơ bước 28BYJ-48 & ULN2003)
+  const toggleClothesRack = async (customAction) => {
+    try {
+      const nextState = customAction !== undefined ? Boolean(customAction) : !isClothesOut;
+      setIsClothesOut(nextState);
+
+      const firebaseUrl = 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app';
+      // 1. Gửi lệnh điều khiển vào commands.json để ESP32 nhận
+      await fetch(`${firebaseUrl}/smart_home/commands.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roof: nextState }),
+      });
+      // 2. Cập nhật ngay lên telemetry để UI phản hồi tức thì
+      await fetch(`${firebaseUrl}/smart_home/telemetry.json`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roof: nextState }),
+      });
+
+      const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      const actionName = nextState ? 'Phơi quần áo ra ngoài' : 'Thu quần áo vào nhà';
+      setAlerts(prev => [
+        {
+          id: `alert_roof_${Date.now()}`,
+          title: `Giàn phơi quần áo`,
+          message: `Đã thực hiện: ${actionName} thành công.`,
+          type: 'info',
+          time: timeStr,
+          date: 'Vừa xong',
+        },
+        ...prev.slice(0, 49),
+      ]);
+
+      return { success: true, roof: nextState };
+    } catch (error) {
+      console.error('[GIÀN PHƠI] Lỗi điều khiển:', error);
+      return { success: false, error: error.message };
     }
   };
 
@@ -742,6 +848,8 @@ export const IoTProvider = ({ children }) => {
         mqttConfig: networkConfig, // Giữ tương thích ngược
         toggleGate,
         toggleLight,
+        isClothesOut,
+        toggleClothesRack,
         updateGateMode,
         addSensor,
         removeSensor,

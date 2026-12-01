@@ -2,140 +2,142 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
+import ScalePressable from './ScalePressable';
 
-export default function TempHumidityCard({ tempSensor, humSensor }) {
-  // Giá trị thực tế từ cảm biến DHT11
+/**
+ * Thẻ Hero hiển thị Nhiệt độ & Độ ẩm DHT11 theo phong cách Apple Home.
+ */
+function TempHumidityCard({ tempSensor, humSensor, onPress }) {
   const tempVal = tempSensor ? tempSensor.value : 26.2;
-  const humVal = humSensor ? humSensor.value : 89;
+  const humVal = humSensor ? humSensor.value : 87;
 
-  // Kiểm tra ngưỡng cảnh báo nhiệt độ và độ ẩm
-  const isHighTemp = tempSensor && tempVal >= (tempSensor.warningThreshold || 35);
-  const isDangerTemp = tempSensor && tempVal >= (tempSensor.dangerThreshold || 40);
-  const isHighHum = humSensor && humVal >= (humSensor.warningThreshold || 85);
+  const isHighTemp = tempSensor && tempVal >= (tempSensor.warningThreshold || 34);
+  const isDangerTemp = tempSensor && tempVal >= (tempSensor.dangerThreshold || 38);
 
   return (
-    <View style={styles.card}>
-      {/* Header Widget */}
+    <ScalePressable style={styles.card} onPress={onPress} scaleTo={0.985} disabled={!onPress}>
+      {/* Phần đầu thẻ */}
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <View style={styles.iconCircle}>
-            <Ionicons name="thermometer" size={18} color="#E11D48" />
+            <Ionicons name="home" size={16} color={COLORS.primary} />
           </View>
           <View>
-            <Text style={styles.widgetTitle}>Môi Trường Phòng Khách</Text>
-            <Text style={styles.widgetSubtitle}>Cảm biến DHT11 • ESP32 GPIO 4</Text>
+            <Text style={styles.widgetTitle}>Không Gian Phòng Khách</Text>
+            <Text style={styles.widgetSubtitle}>Cảm biến DHT11 • Theo thời gian thực</Text>
           </View>
         </View>
 
-        {/* Huy hiệu thời gian thực */}
         <View style={styles.realtimePill}>
           <View style={styles.realtimeDot} />
-          <Text style={styles.realtimeText}>Live</Text>
+          <Text style={styles.realtimeText}>LIVE</Text>
         </View>
       </View>
 
-      {/* Thân widget: Hiển thị song song 2 chỉ số nguyên khối, không đóng khung vụn vặt */}
+      {/* Hai chỉ số môi trường song song */}
       <View style={styles.metricsContainer}>
-        {/* Cột 1: Nhiệt độ */}
+        {/* Nhiệt độ */}
         <View style={styles.metricColumn}>
           <View style={styles.metricLabelRow}>
-            <Ionicons name="sunny" size={14} color="#E11D48" style={{ marginRight: 4 }} />
+            <Ionicons name="thermometer" size={14} color="#E11D48" />
             <Text style={styles.metricLabel}>Nhiệt độ</Text>
           </View>
 
           <View style={styles.metricValueRow}>
-            <Text style={[styles.metricBigNumber, { color: isDangerTemp ? COLORS.danger : '#E11D48' }]}>
+            <Text style={[styles.metricBigNumber, { color: isDangerTemp ? COLORS.danger : '#0F172A' }]}>
               {tempVal}
             </Text>
             <Text style={styles.metricUnit}>°C</Text>
           </View>
 
-          {/* Thanh đo mức nhiệt độ */}
           <View style={styles.gaugeTrack}>
             <View
               style={[
                 styles.gaugeFill,
                 {
-                  width: `${Math.min(100, Math.max(10, (tempVal / 50) * 100))}%`,
-                  backgroundColor: isDangerTemp ? COLORS.danger : '#E11D48',
+                  width: `${Math.min(100, Math.max(12, (tempVal / 50) * 100))}%`,
+                  backgroundColor: isDangerTemp ? COLORS.danger : isHighTemp ? COLORS.warning : '#E11D48',
                 },
               ]}
             />
           </View>
 
-          {/* Huy hiệu trạng thái nhiệt độ */}
           <View style={[styles.statusTag, { backgroundColor: '#FFE4E6' }]}>
             <Text style={[styles.statusTagText, { color: '#BE123C' }]}>
-              {tempSensor?.status || (isDangerTemp ? 'Nguy hiểm' : isHighTemp ? 'Khá nóng' : 'Mát mẻ')}
+              {tempSensor?.status || (isDangerTemp ? 'Quá nhiệt!' : isHighTemp ? 'Hơi nóng' : 'Mát mẻ')}
             </Text>
           </View>
         </View>
 
-        {/* Vạch chia đôi giữa 2 cột */}
         <View style={styles.columnDivider} />
 
-        {/* Cột 2: Độ ẩm */}
+        {/* Độ ẩm */}
         <View style={styles.metricColumn}>
           <View style={styles.metricLabelRow}>
-            <Ionicons name="water" size={14} color="#0284C7" style={{ marginRight: 4 }} />
-            <Text style={styles.metricLabel}>Độ ẩm không khí</Text>
+            <Ionicons name="water" size={14} color="#0284C7" />
+            <Text style={styles.metricLabel}>Độ ẩm</Text>
           </View>
 
           <View style={styles.metricValueRow}>
-            <Text style={[styles.metricBigNumber, { color: '#0284C7' }]}>
+            <Text style={[styles.metricBigNumber, { color: '#0F172A' }]}>
               {humVal}
             </Text>
             <Text style={styles.metricUnit}>%</Text>
           </View>
 
-          {/* Thanh đo mức độ ẩm */}
           <View style={[styles.gaugeTrack, { backgroundColor: '#E0F2FE' }]}>
             <View
               style={[
                 styles.gaugeFill,
                 {
-                  width: `${Math.min(100, Math.max(10, humVal))}%`,
+                  width: `${Math.min(100, Math.max(12, humVal))}%`,
                   backgroundColor: '#0284C7',
                 },
               ]}
             />
           </View>
 
-          {/* Huy hiệu trạng thái độ ẩm */}
           <View style={[styles.statusTag, { backgroundColor: '#E0F2FE' }]}>
             <Text style={[styles.statusTagText, { color: '#0369A1' }]}>
-              {humSensor?.status || (humVal > 80 ? 'Khá ẩm' : 'Lý tưởng')}
+              {humSensor?.status || (humVal > 85 ? 'Khá ẩm' : 'Thoải mái')}
             </Text>
           </View>
         </View>
       </View>
 
-      {/* Dải tiện nghi tinh tế ở đáy thẻ */}
+      {/* Dải tiện nghi gọn ở đáy */}
       <View style={styles.comfortNotice}>
-        <Ionicons name="leaf" size={14} color="#059669" />
-        <Text style={styles.comfortNoticeText}>
-          {tempVal > 32 ? 'Nóng bức • Nên bật điều hòa' : tempVal < 20 ? 'Hơi se lạnh • Nên giữ ấm' : 'Chỉ số tiện nghi: Nhiệt độ & độ ẩm rất lý tưởng'}
+        <Ionicons name="sparkles" size={13} color="#059669" />
+        <Text style={styles.comfortNoticeText} numberOfLines={1}>
+          {tempVal > 32
+            ? 'Thời tiết nóng • Gợi ý bật làm mát'
+            : tempVal < 20
+            ? 'Thời tiết se lạnh • Nên giữ ấm'
+            : 'Môi trường phòng khách đang rất dễ chịu'}
         </Text>
+        <Ionicons name="chevron-forward" size={14} color="#059669" />
       </View>
-    </View>
+    </ScalePressable>
   );
 }
+
+export default React.memo(TempHumidityCard);
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 16,
+    padding: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: SIZES.md,
+    marginBottom: 14,
     ...SHADOWS.small,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 12,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -143,15 +145,15 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   iconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#FFE4E6',
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: COLORS.primaryMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
   widgetTitle: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
@@ -179,17 +181,18 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.success,
   },
   realtimeText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
     color: COLORS.success,
+    letterSpacing: 0.4,
   },
   metricsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.cardSubtle,
     borderRadius: SIZES.radiusMd,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
   },
@@ -199,51 +202,52 @@ const styles = StyleSheet.create({
   },
   columnDivider: {
     width: 1,
-    height: 64,
+    height: 62,
     backgroundColor: COLORS.border,
-    marginHorizontal: 8,
+    marginHorizontal: 6,
   },
   metricLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
     marginBottom: 2,
   },
   metricLabel: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
   metricValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    marginBottom: 8,
+    marginBottom: 7,
   },
   metricBigNumber: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '800',
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
   },
   metricUnit: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: COLORS.textSecondary,
-    marginLeft: 3,
+    marginLeft: 2,
   },
   gaugeTrack: {
-    width: '80%',
+    width: '82%',
     height: 5,
-    borderRadius: 2.5,
-    backgroundColor: '#FFEDD5',
+    borderRadius: 3,
+    backgroundColor: '#FFE4E6',
     overflow: 'hidden',
-    marginBottom: 8,
+    marginBottom: 7,
   },
   gaugeFill: {
     height: '100%',
-    borderRadius: 2.5,
+    borderRadius: 3,
   },
   statusTag: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 2.5,
     borderRadius: SIZES.radiusFull,
   },
   statusTagText: {
@@ -254,7 +258,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 12,
+    marginTop: 10,
     paddingVertical: 7,
     paddingHorizontal: 10,
     backgroundColor: '#ECFDF5',

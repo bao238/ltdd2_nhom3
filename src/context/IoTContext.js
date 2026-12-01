@@ -1,15 +1,20 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { INITIAL_SENSORS, INITIAL_GATE_STATE, SENSOR_TYPES } from '../constants/initialSensors';
 import { StorageService } from '../services/storageService';
 import { simulateSensorStep } from '../services/simulationService';
 
 const IoTContext = createContext(null);
 
+const DEFAULT_FIREBASE_URL = 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app';
+const DEFAULT_LAN_URL = 'http://192.168.1.6';
+
 export const IoTProvider = ({ children }) => {
-  // Danh sách các cảm biến phần cứng thực tế (Nhiệt độ & Độ ẩm DHT11)
+  // Danh sách các cảm biến phần cứng thực tế và cảm biến mở rộng
   const [sensors, setSensors] = useState(INITIAL_SENSORS);
-  // Trạng thái kiểm soát cổng ra vào (Động cơ Servo SG90 & Thẻ RFID RC522)
+  // Trạng thái kiểm soát cổng ra vào (Servo SG90 & RFID RC522)
   const [gateState, setGateState] = useState(INITIAL_GATE_STATE);
+  // Trạng thái giàn phơi quần áo thông minh (giữ tương thích state)
+  const [isClothesOut, setIsClothesOut] = useState(false);
   // Danh sách nhật ký cảnh báo và thông báo hệ thống
   const [alerts, setAlerts] = useState([
     {
@@ -25,8 +30,10 @@ export const IoTProvider = ({ children }) => {
   const [isSimulating, setIsSimulating] = useState(false);
   // Trạng thái kết nối với phần cứng ESP32
   const [isHardwareConnected, setIsHardwareConnected] = useState(false);
-  // Nguồn kết nối đang hoạt động (Wi-Fi LAN hoặc Firebase Cloud)
+  // Nguồn kết nối đang hoạt động (Wi-Fi LAN hoặc Firebase Cloud Live)
   const [connectionSource, setConnectionSource] = useState('Chờ thiết bị');
+  // Độ trễ đồng bộ gần nhất (ms) để theo dõi tốc độ phản hồi
+  const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState(null);
   // Trạng thái bật/tắt của đèn LED chiếu sáng (GPIO 2)
   const [isLightOn, setIsLightOn] = useState(false);
   // Thông tin quẹt thẻ RFID RC522 gần nhất
@@ -38,30 +45,100 @@ export const IoTProvider = ({ children }) => {
   });
   // Địa chỉ IP của ESP32 tự động nhận diện từ Firebase Cloud
   const [detectedEsp32Ip, setDetectedEsp32Ip] = useState(null);
-  // Cấu hình mạng: Kết nối Firebase Cloud và Web Server ESP32 LAN (Đã loại bỏ hoàn toàn MQTT)
+  // Cấu hình mạng kết nối Firebase Cloud và Web Server ESP32 LAN
   const [networkConfig, setNetworkConfig] = useState({
-    hardwareServerUrl: 'http://192.168.1.6',
+    hardwareServerUrl: DEFAULT_LAN_URL,
     isConnected: false,
     useFirebase: true,
-    firebaseUrl: 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app',
+    firebaseUrl: DEFAULT_FIREBASE_URL,
   });
 
+  // Các ref giữ giá trị mới nhất để thao tác click luôn phản hồi tức thì và không bị closure cũ
   const autoCloseTimerRef = useRef(null);
-  // Khóa thời gian chống giật trạng thái khi người dùng thao tác đóng/mở cổng
-  const lastGateToggleTimeRef = useRef(0);
-  // Khóa thời gian chống giật và chống trùng lặp click khi người dùng bật/tắt đèn LED
-  const lastLightToggleTimeRef = useRef(0);
+  const lastAlertTimes = useRef({});
+  const isLightOnRef = useRef(isLightOn);
+  const gateStateRef = useRef(gateState);
+  const detectedEsp32IpRef = useRef(detectedEsp32Ip);
+  const networkConfigRef = useRef(networkConfig);
 
-  // Tải trạng thái đã lưu trữ từ bộ nhớ LocalStorage trên trình duyệt / điện thoại khi mở ứng dụng
+  // Chống double-tap vật lý cực ngắn (90ms) để click liên tiếp không bị nuốt lệnh
+  const lastLightClickRef = useRef(0);
+  const lastGateClickRef = useRef(0);
+
+  // Khóa đồng bộ thông minh: Chỉ giữ trạng thái kỳ vọng trong 2.6 giây hoặc tự mở khóa ngay khi thiết bị xác nhận khớp
+  const pendingLightRef = useRef(null); // { value: boolean, expiresAt: number }
+  const pendingGateRef = useRef(null);  // { value: boolean, expiresAt: number }
+
+  // Bộ đệm lưu telemetry mới nhất phục vụ ghép mảnh dữ liệu từ Firebase SSE (EventSource)
+  const latestTelemetryRef = useRef({});
+
+  // Cập nhật ref đồng bộ với state hiện tại
+  useEffect(() => {
+    isLightOnRef.current = isLightOn;
+  }, [isLightOn]);
+
+  useEffect(() => {
+    gateStateRef.current = gateState;
+  }, [gateState]);
+
+  useEffect(() => {
+    detectedEsp32IpRef.current = detectedEsp32Ip;
+  }, [detectedEsp32Ip]);
+
+  useEffect(() => {
+    networkConfigRef.current = networkConfig;
+  }, [networkConfig]);
+
+  // Chuẩn hóa địa chỉ LAN ESP32 (loại bỏ cổng :5000 cũ nếu có)
+  const getTargetLanUrl = useCallback(() => {
+    const rawUrl = detectedEsp32IpRef.current || networkConfigRef.current.hardwareServerUrl || DEFAULT_LAN_URL;
+    return rawUrl.replace(':5000', '').replace(/\/+$/, '');
+  }, []);
+
+  // Chuẩn hóa URL Firebase Realtime Database
+  const getFirebaseUrl = useCallback(() => {
+    return (networkConfigRef.current.firebaseUrl || DEFAULT_FIREBASE_URL).replace(/\/+$/, '');
+  }, []);
+
+  // Hàm tạo cảnh báo không trùng lặp (giãn cách 20 giây cho cùng 1 cảm biến)
+  const checkAndPushAlert = useCallback((sensor, severity) => {
+    const now = Date.now();
+    const lastTime = lastAlertTimes.current[sensor.id] || 0;
+    if (now - lastTime < 20000) return;
+    lastAlertTimes.current[sensor.id] = now;
+
+    const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const newAlert = {
+      id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      title: `Cảnh báo: ${sensor.name}`,
+      message: `Chỉ số đạt mức ${sensor.value} ${sensor.unit} (${sensor.status})! Vượt mức nguy hiểm ${sensor.dangerThreshold} ${sensor.unit}.`,
+      type: severity,
+      time: timeStr,
+      date: 'Vừa xong',
+    };
+
+    setAlerts(prev => [newAlert, ...prev.slice(0, 49)]);
+  }, []);
+
+  // Tải trạng thái đã lưu trữ từ bộ nhớ máy khi mở ứng dụng
   useEffect(() => {
     async function loadData() {
       const savedSensors = await StorageService.getSensors();
       if (savedSensors && Array.isArray(savedSensors) && savedSensors.length > 0) {
-        // Tự động lọc bỏ các cảm biến ảo không kết nối phần cứng (nước, âm thanh) từ phiên lưu trữ cũ
         const cleanSensors = savedSensors.filter(
-          s => s.id !== 'sensor_water' && s.id !== 'sensor_sound'
+          s => s.id !== 'sensor_rain' && s.id !== 'sensor_water' && s.type !== SENSOR_TYPES.WATER
         );
         if (cleanSensors.length > 0) {
+          const ensureSensor = (id, type) => {
+            const exists = cleanSensors.some(s => s.id === id || s.type === type);
+            if (!exists) {
+              const def = INITIAL_SENSORS.find(s => s.id === id);
+              if (def) cleanSensors.push(def);
+            }
+          };
+          ensureSensor('sensor_flame', SENSOR_TYPES.FLAME);
+          ensureSensor('sensor_motion', SENSOR_TYPES.MOTION);
+          ensureSensor('sensor_sound', SENSOR_TYPES.SOUND);
           setSensors(cleanSensors);
         } else {
           setSensors(INITIAL_SENSORS);
@@ -72,7 +149,6 @@ export const IoTProvider = ({ children }) => {
 
       const savedGate = await StorageService.getGateState();
       if (savedGate) {
-        // Làm sạch dữ liệu lịch sử cũ nếu có log.method bị lưu nhầm object sự kiện từ React Native
         if (savedGate.logs && Array.isArray(savedGate.logs)) {
           savedGate.logs = savedGate.logs.map(log => ({
             ...log,
@@ -81,17 +157,19 @@ export const IoTProvider = ({ children }) => {
         }
         setGateState(savedGate);
       }
+
       const savedAlerts = await StorageService.getAlerts();
       if (savedAlerts && Array.isArray(savedAlerts)) {
         setAlerts(savedAlerts);
       }
+
       const savedSettings = await StorageService.getSettings();
       if (savedSettings) {
         if (!savedSettings.hardwareServerUrl || savedSettings.hardwareServerUrl.includes('192.168.1.100') || savedSettings.hardwareServerUrl.includes(':5000')) {
-          savedSettings.hardwareServerUrl = 'http://192.168.1.6';
+          savedSettings.hardwareServerUrl = DEFAULT_LAN_URL;
         }
         if (!savedSettings.firebaseUrl || savedSettings.firebaseUrl.includes('smart-iot-group3') || !savedSettings.firebaseUrl.includes('ltdd-945a5')) {
-          savedSettings.firebaseUrl = 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app';
+          savedSettings.firebaseUrl = DEFAULT_FIREBASE_URL;
         }
         savedSettings.useFirebase = true;
         setNetworkConfig(prev => ({ ...prev, ...savedSettings, useFirebase: true }));
@@ -100,7 +178,7 @@ export const IoTProvider = ({ children }) => {
     loadData();
   }, []);
 
-  // Lưu trạng thái cảm biến vào bộ nhớ (Debounce 2000ms để tránh ghi đĩa liên tục gây lag giao diện)
+  // Lưu trạng thái cảm biến vào bộ nhớ (Debounce 2000ms để tránh ghi đĩa liên tục gây lag)
   useEffect(() => {
     const timer = setTimeout(() => {
       StorageService.saveSensors(sensors);
@@ -141,49 +219,251 @@ export const IoTProvider = ({ children }) => {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [isSimulating]);
+  }, [isSimulating, checkAndPushAlert]);
 
-  // Vòng lặp cập nhật dữ liệu phần cứng: Tối ưu mượt mà không lag với Firebase Cloud & LAN HTTP
+  // Hàm áp dụng dữ liệu telemetry nhận từ ESP32 LAN hoặc Firebase Cloud (có chống giật và chỉ render khi thay đổi)
+  const applyIncomingTelemetry = useCallback((data, activeSource, latencyMs = null) => {
+    if (!data || typeof data !== 'object') return;
+
+    setIsHardwareConnected(prev => (prev ? prev : true));
+    if (activeSource) {
+      setConnectionSource(prev => (prev === activeSource ? prev : activeSource));
+    }
+    if (latencyMs !== null) {
+      setLastSyncLatencyMs(latencyMs);
+    }
+
+    const now = Date.now();
+
+    // 1. Đồng bộ trạng thái đèn LED với cơ chế xác nhận thông minh
+    if (data.light !== undefined) {
+      const incomingLight = Boolean(data.light);
+      const pending = pendingLightRef.current;
+      if (pending && now < pending.expiresAt) {
+        // Nếu phần cứng đã phản hồi đúng trạng thái vừa bấm -> mở khóa ngay
+        if (incomingLight === pending.value) {
+          pendingLightRef.current = null;
+        }
+      } else {
+        pendingLightRef.current = null;
+        if (incomingLight !== isLightOnRef.current) {
+          isLightOnRef.current = incomingLight;
+          setIsLightOn(incomingLight);
+        }
+      }
+    }
+
+    // 2. Đồng bộ trạng thái giàn phơi nếu có
+    if (data.roof !== undefined) {
+      const nextRoof = Boolean(data.roof);
+      setIsClothesOut(prev => (prev === nextRoof ? prev : nextRoof));
+    }
+
+    // 3. Tự động lưu địa chỉ IP của ESP32
+    if (data.ip && typeof data.ip === 'string' && data.ip.trim().length > 0) {
+      const cleanIp = data.ip.trim();
+      const formattedIp = cleanIp.startsWith('http') ? cleanIp : `http://${cleanIp}`;
+      if (detectedEsp32IpRef.current !== formattedIp) {
+        detectedEsp32IpRef.current = formattedIp;
+        setDetectedEsp32Ip(formattedIp);
+      }
+    }
+
+    // 4. Cập nhật thông tin thẻ RFID vừa quẹt
+    if (data.rfid && String(data.rfid).trim().length > 0) {
+      const cleanUid = String(data.rfid).toUpperCase().trim();
+      setRfidInfo(prev => {
+        if (prev.lastUid !== cleanUid) {
+          const isValid = cleanUid === '620F0307' || cleanUid === '239A6C06' || cleanUid === (data.master || '').toUpperCase();
+          return {
+            lastUid: cleanUid,
+            masterUid: data.master || '620F0307',
+            lastScanTime: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            isValid,
+          };
+        }
+        return prev;
+      });
+    }
+
+    // 5. Cập nhật giá trị cảm biến với thuật toán Diffing (chỉ tạo mảng mới khi có thay đổi)
+    setSensors(prevSensors => {
+      let baseSensors = prevSensors.filter(
+        s => s.id !== 'sensor_rain' && s.id !== 'sensor_water' && s.type !== SENSOR_TYPES.WATER
+      );
+
+      let hasAddedMissing = false;
+      const ensureMissing = (id, type) => {
+        if (!baseSensors.some(s => s.id === id || s.type === type)) {
+          const def = INITIAL_SENSORS.find(s => s.id === id);
+          if (def) {
+            baseSensors = [...baseSensors, def];
+            hasAddedMissing = true;
+          }
+        }
+      };
+      ensureMissing('sensor_flame', SENSOR_TYPES.FLAME);
+      ensureMissing('sensor_motion', SENSOR_TYPES.MOTION);
+      ensureMissing('sensor_sound', SENSOR_TYPES.SOUND);
+
+      let hasChanged = hasAddedMissing;
+      const nextSensors = baseSensors.map(s => {
+        let val = s.value;
+        let status = s.status;
+
+        if (s.type === SENSOR_TYPES.TEMPERATURE && data.temp !== undefined) {
+          val = Number(data.temp);
+          status = val >= s.dangerThreshold ? 'Quá nhiệt!' : val >= s.warningThreshold ? 'Hơi nóng' : 'Mát mẻ';
+        } else if (s.type === SENSOR_TYPES.HUMIDITY && data.hum !== undefined) {
+          val = Number(data.hum);
+          status = val >= s.dangerThreshold ? 'Quá ẩm' : val >= s.warningThreshold ? 'Khá ẩm' : 'Thoải mái';
+        } else if ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') && (data.flame !== undefined || data.flame_val !== undefined)) {
+          val = Number(data.flame_val !== undefined ? data.flame_val : (data.flame ? 2500 : 0));
+          const isFire = Boolean(data.flame);
+          status = isFire ? 'Phát hiện LỬA!' : 'An toàn';
+        } else if ((s.type === SENSOR_TYPES.MOTION || s.id === 'sensor_motion') && data.motion !== undefined) {
+          const isMotion = Boolean(data.motion);
+          val = isMotion ? 1 : 0;
+          status = isMotion ? 'Phát hiện chuyển động!' : 'Bình thường';
+        } else if ((s.type === SENSOR_TYPES.SOUND || s.id === 'sensor_sound') && (data.sound !== undefined || data.sound_val !== undefined)) {
+          const isSound = Boolean(data.sound);
+          let soundDb = Number(data.sound_val);
+          if (isNaN(soundDb) || soundDb <= 0) {
+            soundDb = isSound ? 85 : 48;
+          } else if (soundDb > 150) {
+            soundDb = Math.round(45 + Math.min(53, Math.max(0, (soundDb - 1500) / 25)));
+          }
+          val = soundDb;
+          status = (isSound || val >= 75) ? 'Phát hiện tiếng ồn!' : 'Yên tĩnh';
+        }
+
+        if (val !== s.value || status !== s.status) {
+          hasChanged = true;
+          const currentHistory = s.history || [];
+          const updatedHistory = [...currentHistory.slice(-9), val];
+
+          const updatedSensor = {
+            ...s,
+            value: val,
+            status,
+            history: updatedHistory,
+          };
+
+          if (val >= s.dangerThreshold || (Boolean(data.flame) && (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'))) {
+            checkAndPushAlert(updatedSensor, 'danger');
+          }
+
+          return updatedSensor;
+        }
+        return s;
+      });
+
+      return hasChanged ? nextSensors : prevSensors;
+    });
+
+    // 6. Đồng bộ trạng thái cổng đóng/mở với cơ chế xác nhận thông minh
+    if (data.gate !== undefined) {
+      const incomingGate = Boolean(data.gate);
+      const pending = pendingGateRef.current;
+      if (pending && now < pending.expiresAt) {
+        if (incomingGate === pending.value) {
+          pendingGateRef.current = null;
+        }
+      } else {
+        pendingGateRef.current = null;
+        if (incomingGate !== gateStateRef.current.isOpen) {
+          setGateState(prev => (prev.isOpen !== incomingGate ? { ...prev, isOpen: incomingGate } : prev));
+        }
+      }
+    }
+  }, [checkAndPushAlert]);
+
+  // KÊNH ĐỒNG BỘ THỜI GIAN THỰC (SSE EventSource trên Web + LAN Direct + Fallback Polling trên Native)
   useEffect(() => {
     if (isSimulating) {
       setIsHardwareConnected(false);
+      setConnectionSource('Mô phỏng');
       return;
     }
 
-    let rawUrl = detectedEsp32Ip || networkConfig.hardwareServerUrl || 'http://192.168.1.6';
-    let url = rawUrl.replace(':5000', '');
-
-    const fbUrl = (networkConfig.firebaseUrl || 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
+    const fbUrl = getFirebaseUrl();
     const isHttpsWeb = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+    const supportsSSE = typeof EventSource !== 'undefined' && networkConfig.useFirebase && Boolean(fbUrl);
 
+    let eventSource = null;
+    let sseConnected = false;
+
+    // 1. Kết nối Firebase Realtime SSE (EventSource) để nhận đẩy dữ liệu tức thì <150ms trên Web
+    if (supportsSSE) {
+      try {
+        eventSource = new EventSource(`${fbUrl}/smart_home/telemetry.json`);
+
+        const handleSsePayload = (rawEvent) => {
+          try {
+            const parsed = JSON.parse(rawEvent.data);
+            if (!parsed) return;
+            const { path, data } = parsed;
+            if (path === '/') {
+              if (rawEvent.type === 'put') {
+                latestTelemetryRef.current = (data && typeof data === 'object') ? { ...data } : {};
+              } else if (rawEvent.type === 'patch' && data && typeof data === 'object') {
+                latestTelemetryRef.current = { ...latestTelemetryRef.current, ...data };
+              }
+            } else if (typeof path === 'string' && path.length > 1) {
+              const key = path.replace(/^\/+/, '').split('/')[0];
+              latestTelemetryRef.current = { ...latestTelemetryRef.current, [key]: data };
+            }
+
+            const snapshot = latestTelemetryRef.current;
+            if (snapshot && (snapshot.temp !== undefined || snapshot.gate !== undefined || snapshot.light !== undefined || snapshot.rfid !== undefined)) {
+              sseConnected = true;
+              applyIncomingTelemetry(snapshot, 'Cloud Live');
+            }
+          } catch (e) {}
+        };
+
+        eventSource.addEventListener('put', handleSsePayload);
+        eventSource.addEventListener('patch', handleSsePayload);
+        eventSource.onerror = () => {
+          sseConnected = false;
+        };
+      } catch (e) {}
+    }
+
+    // 2. Vòng lặp LAN Direct (khi ở HTTP/Expo Go) và Fallback Polling (khi không có SSE)
     let isFetching = false;
-    const interval = setInterval(async () => {
+    const fetchOnce = async () => {
       if (isFetching) return;
       isFetching = true;
 
       try {
         let data = null;
         let activeSource = '';
+        let latencyMs = null;
 
-        // 1. Nếu không phải HTTPS Web (ví dụ Mobile Expo Go hoặc localhost), thử LAN HTTP trước
-        if (!isHttpsWeb && url) {
+        // Ưu tiên LAN HTTP trực tiếp tới ESP32 nếu không phải trang HTTPS Web
+        const lanUrl = getTargetLanUrl();
+        if (!isHttpsWeb && lanUrl) {
           try {
+            const start = Date.now();
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 600);
-            const response = await fetch(`${url}/api/sensors`, { signal: controller.signal });
+            const timeoutId = setTimeout(() => controller.abort(), 850);
+            const response = await fetch(`${lanUrl}/api/sensors`, { signal: controller.signal });
             clearTimeout(timeoutId);
             if (response.ok) {
               data = await response.json();
               activeSource = 'Wi-Fi LAN';
+              latencyMs = Date.now() - start;
             }
           } catch (err) {}
         }
 
-        // 2. Đọc trực tiếp từ Firebase Realtime Database (Ưu tiên số 1 cho Web Vercel)
-        if (!data && fbUrl) {
+        // Nếu LAN không kết nối được và SSE chưa nhận luồng (hoặc đang chạy trên Expo Go), đọc Firebase GET
+        if (!data && !sseConnected && fbUrl) {
           try {
+            const start = Date.now();
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 2500);
+            const timeoutId = setTimeout(() => controller.abort(), 2200);
             const response = await fetch(`${fbUrl}/smart_home/telemetry.json`, { signal: controller.signal });
             clearTimeout(timeoutId);
             if (response.ok) {
@@ -191,10 +471,10 @@ export const IoTProvider = ({ children }) => {
               if (fbData && typeof fbData === 'object' && (fbData.temp !== undefined || fbData.gate !== undefined || fbData.rfid !== undefined)) {
                 data = fbData;
                 activeSource = 'Firebase Cloud';
+                latencyMs = Date.now() - start;
               }
             }
 
-            // Dự phòng: Nếu node /smart_home/telemetry chưa có, đọc thử /smart_home.json
             if (!data) {
               const c2 = new AbortController();
               const t2 = setTimeout(() => c2.abort(), 2000);
@@ -202,12 +482,11 @@ export const IoTProvider = ({ children }) => {
               clearTimeout(t2);
               if (r2.ok) {
                 const rootData = await r2.json();
-                if (rootData && typeof rootData === 'object') {
-                  const candidate = rootData.telemetry || rootData;
-                  if (candidate && (candidate.temp !== undefined || candidate.gate !== undefined)) {
-                    data = candidate;
-                    activeSource = 'Firebase Cloud';
-                  }
+                const candidate = rootData?.telemetry || rootData;
+                if (candidate && (candidate.temp !== undefined || candidate.gate !== undefined)) {
+                  data = candidate;
+                  activeSource = 'Firebase Cloud';
+                  latencyMs = Date.now() - start;
                 }
               }
             }
@@ -215,206 +494,150 @@ export const IoTProvider = ({ children }) => {
         }
 
         if (data) {
-          setIsHardwareConnected(true);
-          if (activeSource) setConnectionSource(activeSource);
-
-          // Đồng bộ trạng thái đèn từ ESP32 / Firebase Cloud
-          // Áp dụng khóa chống giật (Lock 4.5 giây): Bỏ qua dữ liệu telemetry cũ từ Cloud ngay sau khi người dùng bấm nút
-          if (data.light !== undefined) {
-            const timeSinceLightToggle = Date.now() - lastLightToggleTimeRef.current;
-            if (timeSinceLightToggle > 4500) {
-              setIsLightOn(Boolean(data.light));
-            }
-          }
-
-          // Tự động lưu địa chỉ IP của ESP32 khi nhận được từ Firebase hoặc LAN
-          if (data.ip && typeof data.ip === 'string' && data.ip.trim().length > 0) {
-            const cleanIp = data.ip.trim();
-            const formattedIp = cleanIp.startsWith('http') ? cleanIp : `http://${cleanIp}`;
-            setDetectedEsp32Ip(formattedIp);
-          }
-
-          // Cập nhật thông tin thẻ RFID vừa quẹt
-          if (data.rfid && String(data.rfid).trim().length > 0) {
-            setRfidInfo(prev => {
-              const cleanUid = String(data.rfid).toUpperCase().trim();
-              if (prev.lastUid !== cleanUid) {
-                const isValid = cleanUid === '620F0307' || cleanUid === '239A6C06' || cleanUid === (data.master || '').toUpperCase();
-                return {
-                  lastUid: cleanUid,
-                  masterUid: data.master || '620F0307',
-                  lastScanTime: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-                  isValid,
-                };
-              }
-              return prev;
-            });
-          }
-
-          // Cập nhật giá trị đo thực tế cho các cảm biến phần cứng (Nhiệt độ & Độ ẩm DHT11)
-          // Áp dụng thuật toán so sánh (Diffing) để CHỈ render khi có thay đổi thật sự -> Khắc phục triệt để giật lag
-          setSensors(prevSensors => {
-            let hasChanged = false;
-            const nextSensors = prevSensors.map(s => {
-              let val = s.value;
-              let status = s.status;
-
-              if (s.type === SENSOR_TYPES.TEMPERATURE && data.temp !== undefined) {
-                val = Number(data.temp);
-                status = val >= s.dangerThreshold ? 'Quá nhiệt!' : val >= s.warningThreshold ? 'Hơi nóng' : 'Mát mẻ';
-              } else if (s.type === SENSOR_TYPES.HUMIDITY && data.hum !== undefined) {
-                val = Number(data.hum);
-                status = val >= s.dangerThreshold ? 'Quá ẩm' : val >= s.warningThreshold ? 'Khá ẩm' : 'Thoải mái';
-              } else if ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') && (data.flame !== undefined || data.flame_val !== undefined)) {
-                val = Number(data.flame_val !== undefined ? data.flame_val : (data.flame ? 2500 : 0));
-                const isFire = Boolean(data.flame);
-                status = isFire ? 'Phát hiện LỬA!' : 'An toàn';
-              }
-
-              // Chỉ cập nhật object khi giá trị hoặc trạng thái thực sự thay đổi
-              if (val !== s.value || status !== s.status) {
-                hasChanged = true;
-                const currentHistory = s.history || [];
-                const updatedHistory = [...currentHistory.slice(-9), val];
-
-                const updatedSensor = {
-                  ...s,
-                  value: val,
-                  status,
-                  history: updatedHistory,
-                };
-
-                if (val >= s.dangerThreshold || (Boolean(data.flame) && (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'))) {
-                  checkAndPushAlert(updatedSensor, 'danger');
-                }
-
-                return updatedSensor;
-              }
-              return s;
-            });
-
-            // Nếu không có thay đổi, trả về nguyên con trỏ mảng cũ để React không tốn CPU render lại
-            return hasChanged ? nextSensors : prevSensors;
-          });
-
-          // Đồng bộ trạng thái cổng đóng/mở từ ESP32 / Firebase
-          // Áp dụng khóa chống giật (Lock 4.5 giây): Bỏ qua dữ liệu cũ từ Cloud ngay sau khi người dùng bấm nút
-          if (data.gate !== undefined) {
-            const timeSinceToggle = Date.now() - lastGateToggleTimeRef.current;
-            if (timeSinceToggle > 4500) {
-              setGateState(prev => (prev.isOpen !== Boolean(data.gate) ? { ...prev, isOpen: Boolean(data.gate) } : prev));
-            }
-          }
-        } else {
+          latestTelemetryRef.current = data;
+          applyIncomingTelemetry(data, activeSource, latencyMs);
+        } else if (!sseConnected) {
           setIsHardwareConnected(false);
         }
       } finally {
         isFetching = false;
       }
-    }, 1200);
+    };
 
-    return () => clearInterval(interval);
-  }, [isSimulating, networkConfig.hardwareServerUrl, networkConfig.firebaseUrl, networkConfig.useFirebase]);
+    // Chạy ngay lần đầu để không phải chờ chu kỳ đầu tiên
+    fetchOnce();
+    const intervalMs = isHttpsWeb && supportsSSE ? 5000 : 850;
+    const interval = setInterval(fetchOnce, intervalMs);
 
-  // Điều khiển BẬT / TẮT đèn LED D2 từ App / Web với cơ chế chống dội phím và chống giật Cloud
-  const toggleLight = async () => {
-    const now = Date.now();
-    // 1. Chống nhấn lặp (Debounce / Cooldown 700ms): Bỏ qua nếu người dùng bấm quá nhanh hoặc màn hình nhận đúp click
-    if (now - lastLightToggleTimeRef.current < 700) {
-      return;
-    }
-    // Ghi nhận mốc thời gian bấm để kích hoạt khóa chống giật 4.5 giây
-    lastLightToggleTimeRef.current = now;
+    return () => {
+      clearInterval(interval);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [isSimulating, networkConfig.hardwareServerUrl, networkConfig.firebaseUrl, networkConfig.useFirebase, getTargetLanUrl, getFirebaseUrl, applyIncomingTelemetry]);
 
-    const nextState = !isLightOn;
+  // Gửi lệnh điều khiển song song tới LAN ESP32 & Firebase Cloud (0ms blocking trên UI)
+  const dispatchDeviceCommand = useCallback((deviceKey, nextBool, extraLanPayload = {}, lanEndpoint = '/api/light') => {
+    const fbUrl = getFirebaseUrl();
+    const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+    const cmdTimestamp = Date.now();
 
-    // Cập nhật giao diện ngay lập tức không có độ trễ (Optimistic UI)
-    setIsLightOn(nextState);
-
-    // 2. Gửi lệnh tới Firebase Realtime Database (/smart_home/commands.json)
-    // Đồng thời cập nhật trạng thái mới trực tiếp lên telemetry.json để tránh xung đột dữ liệu cũ
-    try {
-      const fbUrl = (networkConfig.firebaseUrl || 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
-      if (fbUrl) {
-        // Gửi lệnh điều khiển cho ESP32 nhận và xử lý phần cứng
+    // 1. Gửi song song lệnh + cập nhật telemetry lên Firebase Cloud
+    if (fbUrl) {
+      Promise.allSettled([
         fetch(`${fbUrl}/smart_home/commands.json`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ light: nextState }),
-        }).catch(err => console.log('Firebase light command error:', err));
-
-        // Cập nhật ngay lập tức telemetry trên Cloud để không bị polling kéo ngược về trạng thái cũ
+          body: JSON.stringify({ [deviceKey]: nextBool, cmdAt: cmdTimestamp }),
+        }),
         fetch(`${fbUrl}/smart_home/telemetry.json`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ light: nextState }),
-        }).catch(err => console.log('Firebase light telemetry patch error:', err));
-      }
-    } catch (e) {}
+          body: JSON.stringify({ [deviceKey]: nextBool }),
+        }),
+      ]).catch(() => {});
+    }
 
-    // 3. Gửi lệnh song song tới Local Web Server ESP32 qua mạng LAN (Phản hồi tức thì < 15ms khi chung Wi-Fi)
-    const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+    // 2. Gửi song song trực tiếp qua mạng LAN tới ESP32 (nếu không bị chặn mixed-content HTTPS)
     if (!isHttps) {
       try {
-        // Ưu tiên địa chỉ IP thực tế của ESP32 phát hiện được từ Firebase hoặc cấu hình
-        let targetUrl = detectedEsp32Ip || networkConfig.hardwareServerUrl || 'http://192.168.1.6';
-        if (targetUrl.includes(':5000')) {
-          targetUrl = targetUrl.replace(':5000', '');
-        }
+        const lanUrl = getTargetLanUrl();
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 400);
-        fetch(`${targetUrl}/api/light`, {
+        const timeoutId = setTimeout(() => controller.abort(), 500);
+        fetch(`${lanUrl}${lanEndpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ light: nextState, on: nextState }),
+          body: JSON.stringify(extraLanPayload),
           signal: controller.signal,
         })
-          .then(() => clearTimeout(timeoutId))
+          .then(res => {
+            clearTimeout(timeoutId);
+            if (res.ok) {
+              setLastSyncLatencyMs(Date.now() - cmdTimestamp);
+            }
+          })
           .catch(() => clearTimeout(timeoutId));
       } catch (e) {}
     }
-  };
+  }, [getFirebaseUrl, getTargetLanUrl]);
 
-  // Hàm tạo cảnh báo không trùng lặp
-  const lastAlertTimes = useRef({});
-  const checkAndPushAlert = (sensor, severity) => {
+  // Điều khiển BẬT / TẮT đèn LED D2 tức thì (Optimistic UI 0ms, không chặn click nhanh)
+  const toggleLight = useCallback(() => {
     const now = Date.now();
-    const lastTime = lastAlertTimes.current[sensor.id] || 0;
-    if (now - lastTime < 20000) return;
-    lastAlertTimes.current[sensor.id] = now;
+    // Chỉ chống double-fire trong cùng 90ms (tránh sự kiện chạm kép vô tình)
+    if (now - lastLightClickRef.current < 90) return;
+    lastLightClickRef.current = now;
 
-    const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const newAlert = {
-      id: `alert_${Date.now()}_${Math.random()}`,
-      title: `Cảnh báo: ${sensor.name}`,
-      message: `Chỉ số đạt mức ${sensor.value} ${sensor.unit} (${sensor.status})! Vượt mức nguy hiểm ${sensor.dangerThreshold} ${sensor.unit}.`,
-      type: severity,
-      time: timeStr,
-      date: 'Vừa xong',
-    };
+    const nextState = !isLightOnRef.current;
+    isLightOnRef.current = nextState;
+    pendingLightRef.current = { value: nextState, expiresAt: now + 2600 };
 
-    setAlerts(prev => [newAlert, ...prev.slice(0, 49)]);
-  };
+    // Phản hồi giao diện ngay lập tức
+    setIsLightOn(nextState);
 
-  // Điều khiển ĐÓNG / MỞ CỔNG từ App / Web với cơ chế chống dội phím và chống giật Cloud
-  const toggleGate = (method = 'Điều khiển qua Web / App', forceState = null) => {
-    const now = Date.now();
-    // 1. Chống nhấn lặp (Debounce / Cooldown 700ms): Bỏ qua nếu bấm quá nhanh
-    if (now - lastGateToggleTimeRef.current < 700) {
-      return;
+    // Gửi lệnh song song xuống thiết bị
+    dispatchDeviceCommand('light', nextState, { light: nextState, on: nextState }, '/api/light');
+  }, [dispatchDeviceCommand]);
+
+  // Hàm điều khiển Giàn phơi quần áo (giữ tương thích API cũ)
+  const toggleClothesRack = useCallback(async (customAction) => {
+    try {
+      const nextState = customAction !== undefined ? Boolean(customAction) : !isClothesOut;
+      setIsClothesOut(nextState);
+
+      const fbUrl = getFirebaseUrl();
+      await Promise.allSettled([
+        fetch(`${fbUrl}/smart_home/commands.json`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roof: nextState }),
+        }),
+        fetch(`${fbUrl}/smart_home/telemetry.json`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roof: nextState }),
+        }),
+      ]);
+
+      const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      const actionName = nextState ? 'Phơi quần áo ra ngoài' : 'Thu quần áo vào nhà';
+      setAlerts(prev => [
+        {
+          id: `alert_roof_${Date.now()}`,
+          title: 'Giàn phơi quần áo',
+          message: `Đã thực hiện: ${actionName} thành công.`,
+          type: 'info',
+          time: timeStr,
+          date: 'Vừa xong',
+        },
+        ...prev.slice(0, 49),
+      ]);
+
+      return { success: true, roof: nextState };
+    } catch (error) {
+      return { success: false, error: error.message };
     }
-    // Đảm bảo method luôn là chuỗi string, chống lỗi khi onPress truyền React Native SyntheticEvent object
+  }, [isClothesOut, getFirebaseUrl]);
+
+  // Điều khiển ĐÓNG / MỞ CỔNG tức thì (Optimistic UI 0ms, không chặn click nhanh)
+  const toggleGate = useCallback((method = 'Điều khiển qua App', forceState = null) => {
+    const now = Date.now();
+    if (now - lastGateClickRef.current < 90) return;
+    lastGateClickRef.current = now;
+
     const safeMethod = typeof method === 'string' && method.trim().length > 0
       ? method
-      : 'Điều khiển qua Web / App';
+      : 'Điều khiển qua App';
 
-    // Đánh dấu mốc thời gian người dùng vừa bấm nút để kích hoạt khóa chống giật 4.5 giây
-    lastGateToggleTimeRef.current = now;
+    const currentGate = gateStateRef.current;
+    const willBeOpen = forceState !== null ? Boolean(forceState) : !currentGate.isOpen;
     const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const willBeOpen = forceState !== null ? forceState : !gateState.isOpen;
+
+    pendingGateRef.current = { value: willBeOpen, expiresAt: now + 2600 };
 
     const newLog = {
-      id: `log_${Date.now()}`,
+      id: `log_${now}_${Math.random().toString(36).slice(2, 5)}`,
       action: willBeOpen ? 'Mở cổng' : 'Đóng cổng',
       method: safeMethod,
       time: nowStr,
@@ -422,156 +645,115 @@ export const IoTProvider = ({ children }) => {
       status: 'success',
     };
 
-    // Tự động đóng cổng nếu cài đặt chế độ Auto-Close
-    if (willBeOpen && gateState.mode === 'Auto-Close' && gateState.autoCloseDelaySec > 0) {
-      if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
-      autoCloseTimerRef.current = setTimeout(() => {
-        const isHttpsEnv = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
-
-        // Gửi lệnh đóng cổng qua LAN nếu không phải HTTPS Web
-        if (!isHttpsEnv) {
-          try {
-            let targetUrl = detectedEsp32Ip || networkConfig.hardwareServerUrl || 'http://192.168.1.6';
-            if (targetUrl.includes(':5000')) {
-              targetUrl = targetUrl.replace(':5000', '');
-            }
-            fetch(`${targetUrl}/api/gate`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                open: false,
-                action: 'CLOSE',
-                method: `Tự động đóng (${gateState.autoCloseDelaySec}s)`,
-              }),
-            }).catch(err => console.log('Auto close hardware send error:', err));
-          } catch (e) {}
-        }
-
-        // Gửi lệnh đóng cổng lên Firebase Cloud
-        try {
-          const fbUrl = (networkConfig.firebaseUrl || 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
-          if (fbUrl) {
-            fetch(`${fbUrl}/smart_home/commands.json`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ gate: false }),
-            }).catch(err => console.log('Firebase auto-close error:', err));
-
-            fetch(`${fbUrl}/smart_home/telemetry.json`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ gate: false }),
-            }).catch(() => {});
-          }
-        } catch (e) {}
-
-        // Cập nhật giao diện
-        setGateState(current => ({
-          ...current,
-          isOpen: false,
-          lastActionTime: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-          logs: [
-            {
-              id: `log_${Date.now()}`,
-              action: 'Đóng cổng',
-              method: `Tự động đóng (${gateState.autoCloseDelaySec}s)`,
-              time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              date: 'Hôm nay',
-              status: 'success',
-            },
-            ...current.logs,
-          ],
-        }));
-      }, gateState.autoCloseDelaySec * 1000);
-    } else {
-      if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
-    }
-
-    setGateState(prev => ({
-      ...prev,
+    const nextGateState = {
+      ...currentGate,
       isOpen: willBeOpen,
       lastActionTime: nowStr,
-      logs: [newLog, ...prev.logs.slice(0, 49)],
-    }));
+      logs: [newLog, ...(currentGate.logs || []).slice(0, 49)],
+    };
+    gateStateRef.current = nextGateState;
+    setGateState(nextGateState);
 
-    // 1. Gửi lệnh điều khiển cổng lên Firebase Realtime Database (/smart_home/commands.json)
-    // Và đồng bộ tức thì lên telemetry.json để chống xung đột vòng lặp đọc ngầm
-    try {
-      const fbUrl = (networkConfig.firebaseUrl || 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
-      if (fbUrl) {
-        // Gửi lệnh cho ESP32 nhận (ESP32 sẽ tự tiêu thụ và xóa lệnh bằng xoaLenhCongFirebase)
-        fetch(`${fbUrl}/smart_home/commands.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gate: willBeOpen }),
-        }).catch(err => console.log('Firebase gate command error:', err));
+    // Gửi lệnh song song xuống thiết bị
+    dispatchDeviceCommand(
+      'gate',
+      willBeOpen,
+      { open: willBeOpen, action: willBeOpen ? 'OPEN' : 'CLOSE', method: safeMethod },
+      '/api/gate'
+    );
 
-        // Cập nhật ngay lên telemetry để App không bị kéo ngược trạng thái
-        fetch(`${fbUrl}/smart_home/telemetry.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gate: willBeOpen }),
-        }).catch(() => {});
-      }
-    } catch (e) {}
-
-    // 2. Gửi lệnh song song tới Local Web Server ESP32 qua mạng LAN (chỉ khi không chạy trên HTTPS Web để không bị trễ)
-    const isHttpsWebContext = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
-    if (!isHttpsWebContext) {
-      try {
-        // Ưu tiên địa chỉ IP thực tế của ESP32 phát hiện được từ Firebase hoặc cấu hình
-        let targetUrl = detectedEsp32Ip || networkConfig.hardwareServerUrl || 'http://192.168.1.6';
-        if (targetUrl.includes(':5000')) {
-          targetUrl = targetUrl.replace(':5000', '');
-        }
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 400);
-        fetch(`${targetUrl}/api/gate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            open: willBeOpen,
-            action: willBeOpen ? 'OPEN' : 'CLOSE',
-            method: safeMethod,
-          }),
-          signal: controller.signal,
-        })
-          .then(() => clearTimeout(timeoutId))
-          .catch(() => clearTimeout(timeoutId));
-      } catch (e) {}
+    // Xử lý tự động đóng cổng nếu chế độ Auto-Close đang bật
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
     }
 
-    // Tạo thông báo lịch sử cổng (phân loại chuẩn INFO - Không làm báo động giả)
-    const newAlert = {
-      id: `alert_gate_${Date.now()}`,
-      title: willBeOpen ? 'Cổng đã mở' : 'Cổng đã khóa an toàn',
-      message: `Cổng ra vào được ${willBeOpen ? 'mở' : 'đóng'} bởi: ${safeMethod}`,
-      type: 'info', // Mở/đóng cổng hợp lệ là INFO (thông tin vận hành), không phải cảnh báo nguy hiểm
-      time: nowStr,
-      date: 'Vừa xong',
-    };
+    if (willBeOpen && currentGate.mode === 'Auto-Close' && currentGate.autoCloseDelaySec > 0) {
+      const delaySec = currentGate.autoCloseDelaySec;
+      autoCloseTimerRef.current = setTimeout(() => {
+        const closeNow = Date.now();
+        const closeTimeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        pendingGateRef.current = { value: false, expiresAt: closeNow + 2600 };
+
+        dispatchDeviceCommand(
+          'gate',
+          false,
+          { open: false, action: 'CLOSE', method: `Tự động đóng (${delaySec}s)` },
+          '/api/gate'
+        );
+
+        setGateState(current => {
+          const closed = {
+            ...current,
+            isOpen: false,
+            lastActionTime: closeTimeStr,
+            logs: [
+              {
+                id: `log_${closeNow}`,
+                action: 'Đóng cổng',
+                method: `Tự động đóng (${delaySec}s)`,
+                time: closeTimeStr,
+                date: 'Hôm nay',
+                status: 'success',
+              },
+              ...(current.logs || []).slice(0, 49),
+            ],
+          };
+          gateStateRef.current = closed;
+          return closed;
+        });
+      }, delaySec * 1000);
+    }
+
+    // Thêm thông báo lịch sử cổng (chống spam trong 2.5 giây)
     setAlerts(prev => {
-      // Chống spam: Nếu thông báo trước đó cũng là cổng và diễn ra cách dưới 3 giây, bỏ qua để tránh trùng lặp
       const lastGateAlert = prev.find(a => a.id.startsWith('alert_gate_'));
       if (lastGateAlert) {
-        const timeDiff = Math.abs(Date.now() - Number(lastGateAlert.id.replace('alert_gate_', '')));
-        if (timeDiff < 3000) return prev;
+        const tsPart = Number(lastGateAlert.id.split('_')[2] || 0);
+        if (Math.abs(now - tsPart) < 2500) return prev;
       }
+      const newAlert = {
+        id: `alert_gate_${now}`,
+        title: willBeOpen ? 'Cổng đã mở' : 'Cổng đã khóa an toàn',
+        message: `Cổng ra vào được ${willBeOpen ? 'mở' : 'đóng'} bởi: ${safeMethod}`,
+        type: 'info',
+        time: nowStr,
+        date: 'Vừa xong',
+      };
       return [newAlert, ...prev.slice(0, 49)];
     });
-  };
+  }, [dispatchDeviceCommand]);
 
-  const updateGateMode = (mode, delaySec = 10) => {
-    setGateState(prev => ({
-      ...prev,
-      mode,
-      autoCloseDelaySec: delaySec,
-    }));
-  };
+  const updateGateMode = useCallback((mode, delaySec = 10) => {
+    setGateState(prev => {
+      const next = { ...prev, mode, autoCloseDelaySec: delaySec };
+      gateStateRef.current = next;
+      return next;
+    });
+  }, []);
 
-  // Thêm cảm biến tùy chỉnh mở rộng
-  const addSensor = (sensorData) => {
+  // Kiểm tra kết nối LAN trực tiếp từ màn hình Cài đặt
+  const testLanConnection = useCallback(async (customUrl) => {
+    const target = (customUrl || getTargetLanUrl()).replace(':5000', '').replace(/\/+$/, '');
+    const start = Date.now();
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 1800);
+      const res = await fetch(`${target}/api/sensors`, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const latency = Date.now() - start;
+        const json = await res.json();
+        applyIncomingTelemetry(json, 'Wi-Fi LAN', latency);
+        return { ok: true, latency };
+      }
+      return { ok: false, error: `HTTP ${res.status}` };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Không thể kết nối LAN' };
+    }
+  }, [getTargetLanUrl, applyIncomingTelemetry]);
+
+  const addSensor = useCallback((sensorData) => {
     const newSensor = {
       id: `sensor_${Date.now()}`,
       type: sensorData.type || SENSOR_TYPES.CUSTOM,
@@ -605,31 +787,23 @@ export const IoTProvider = ({ children }) => {
       },
       ...prev,
     ]);
-  };
+  }, []);
 
-  // Xóa cảm biến
-  const removeSensor = (sensorId) => {
+  const removeSensor = useCallback((sensorId) => {
     setSensors(prev => prev.filter(s => s.id !== sensorId));
-  };
+  }, []);
 
-  // Cập nhật ngưỡng báo động của cảm biến
-  const updateSensorThresholds = (sensorId, warningThreshold, dangerThreshold) => {
+  const updateSensorThresholds = useCallback((sensorId, warningThreshold, dangerThreshold) => {
     setSensors(prev =>
-      prev.map(s => {
-        if (s.id === sensorId) {
-          return {
-            ...s,
-            warningThreshold: Number(warningThreshold),
-            dangerThreshold: Number(dangerThreshold),
-          };
-        }
-        return s;
-      })
+      prev.map(s =>
+        s.id === sensorId
+          ? { ...s, warningThreshold: Number(warningThreshold), dangerThreshold: Number(dangerThreshold) }
+          : s
+      )
     );
-  };
+  }, []);
 
-  // Kích hoạt biến cố mô phỏng kiểm thử an ninh & cảm biến
-  const triggerSimulationEvent = (eventType) => {
+  const triggerSimulationEvent = useCallback((eventType) => {
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     if (eventType === 'high_temp') {
@@ -647,30 +821,26 @@ export const IoTProvider = ({ children }) => {
         },
         ...prev,
       ]);
-    } else if (eventType === 'water_leak') {
+    } else if (eventType === 'fire_alert') {
       setSensors(prev =>
-        prev.map(s => (s.type === SENSOR_TYPES.WATER_LEAK ? { ...s, value: 92, isDetected: true, status: 'NGUY HIỂM NGẬP NƯỚC' } : s))
+        prev.map(s => ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') ? { ...s, value: 3500, status: 'Phát hiện LỬA!' } : s))
       );
       setAlerts(prev => [
         {
-          id: `alert_water_${Date.now()}`,
-          title: 'Phát hiện rò rỉ nước ngập',
-          message: 'Cảm biến nước sân sau phát hiện tiếp xúc chất lỏng cực đoan (Mức 92%)!',
+          id: `alert_fire_${Date.now()}`,
+          title: 'BÁO ĐỘNG CHÁY: Phát hiện ngọn lửa',
+          message: 'Cảm biến lửa GPIO 32 ghi nhận tín hiệu lửa khẩn cấp!',
           type: 'danger',
           time: timeStr,
           date: 'Vừa xong',
         },
         ...prev,
       ]);
-    } else if (eventType === 'water_clear') {
-      setSensors(prev =>
-        prev.map(s => (s.type === SENSOR_TYPES.WATER_LEAK ? { ...s, value: 0, isDetected: false, status: 'Khô ráo' } : s))
-      );
     } else if (eventType === 'loud_sound') {
       setSensors(prev =>
         prev.map(s => (s.type === SENSOR_TYPES.SOUND ? { ...s, value: 95, status: 'Tiếng ồn nguy hiểm!' } : s))
       );
-      setIsLightOn(true); // Tự động bật đèn khi phát hiện tiếng nổ / ồn lớn
+      setIsLightOn(true);
       setAlerts(prev => [
         {
           id: `alert_sound_${Date.now()}`,
@@ -695,72 +865,101 @@ export const IoTProvider = ({ children }) => {
         ...prev,
       ]);
     }
-  };
+  }, []);
 
-  const clearAlerts = () => {
-    setAlerts([]);
-  };
+  const clearAlerts = useCallback(() => setAlerts([]), []);
 
-  const clearGateLogs = () => {
+  const clearGateLogs = useCallback(() => {
     setGateState(prev => {
       const updated = { ...prev, logs: [] };
+      gateStateRef.current = updated;
       StorageService.saveGateState(updated);
       return updated;
     });
-  };
+  }, []);
 
-  const dismissAlert = (alertId) => {
+  const dismissAlert = useCallback((alertId) => {
     setAlerts(prev => prev.filter(a => a.id !== alertId));
-  };
+  }, []);
 
-  // Lưu cấu hình cài đặt mạng
-  const updateSettings = (newConfig) => {
+  const updateSettings = useCallback((newConfig) => {
     setNetworkConfig(prev => {
       const merged = { ...prev, ...newConfig };
+      networkConfigRef.current = merged;
       StorageService.saveSettings(merged);
       return merged;
     });
-  };
+  }, []);
 
-  // Khôi phục mặc định ban đầu
-  const resetToDefaults = async () => {
+  const resetToDefaults = useCallback(async () => {
     setSensors(INITIAL_SENSORS);
     setGateState(INITIAL_GATE_STATE);
+    gateStateRef.current = INITIAL_GATE_STATE;
     await StorageService.clearAll();
-  };
+  }, []);
 
-  return (
-    <IoTContext.Provider
-      value={{
-        sensors,
-        gateState,
-        alerts,
-        isSimulating,
-        setIsSimulating,
-        isHardwareConnected,
-        connectionSource,
-        isLightOn,
-        rfidInfo,
-        detectedEsp32Ip,
-        networkConfig,
-        mqttConfig: networkConfig, // Giữ tương thích ngược
-        toggleGate,
-        toggleLight,
-        updateGateMode,
-        addSensor,
-        removeSensor,
-        updateSensorThresholds,
-        triggerSimulationEvent,
-        clearAlerts,
-        clearGateLogs,
-        dismissAlert,
-        updateSettings,
-        resetToDefaults,
-      }}
-    >
-      {children}
-    </IoTContext.Provider>
+  const contextValue = useMemo(
+    () => ({
+      sensors,
+      gateState,
+      alerts,
+      isSimulating,
+      setIsSimulating,
+      isHardwareConnected,
+      connectionSource,
+      lastSyncLatencyMs,
+      isLightOn,
+      rfidInfo,
+      detectedEsp32Ip,
+      networkConfig,
+      mqttConfig: networkConfig,
+      toggleGate,
+      toggleLight,
+      isClothesOut,
+      toggleClothesRack,
+      updateGateMode,
+      testLanConnection,
+      addSensor,
+      removeSensor,
+      updateSensorThresholds,
+      triggerSimulationEvent,
+      clearAlerts,
+      clearGateLogs,
+      dismissAlert,
+      updateSettings,
+      resetToDefaults,
+    }),
+    [
+      sensors,
+      gateState,
+      alerts,
+      isSimulating,
+      isHardwareConnected,
+      connectionSource,
+      lastSyncLatencyMs,
+      isLightOn,
+      rfidInfo,
+      detectedEsp32Ip,
+      networkConfig,
+      isClothesOut,
+      toggleGate,
+      toggleLight,
+      toggleClothesRack,
+      updateGateMode,
+      testLanConnection,
+      addSensor,
+      removeSensor,
+      updateSensorThresholds,
+      triggerSimulationEvent,
+      clearAlerts,
+      clearGateLogs,
+      dismissAlert,
+      updateSettings,
+      resetToDefaults,
+    ]
   );
+
+  return <IoTContext.Provider value={contextValue}>{children}</IoTContext.Provider>;
 };
 
 export const useIoT = () => {

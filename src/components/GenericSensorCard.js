@@ -1,10 +1,14 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
+import ScalePressable from './ScalePressable';
 
-export default function GenericSensorCard({ sensor }) {
+/**
+ * Thẻ cảm biến mở rộng gọn gàng theo chuẩn Mobile Smart Home App.
+ */
+function GenericSensorCard({ sensor }) {
   const { removeSensor } = useIoT();
   if (!sensor) return null;
 
@@ -12,39 +16,41 @@ export default function GenericSensorCard({ sensor }) {
   const isWarning = sensor.warningThreshold && value >= sensor.warningThreshold;
   const isDanger = sensor.dangerThreshold && value >= sensor.dangerThreshold;
 
-  const percent = sensor.max > sensor.min
-    ? Math.min(100, Math.max(0, ((value - sensor.min) / (sensor.max - sensor.min)) * 100))
-    : 50;
+  const percent =
+    sensor.max > sensor.min
+      ? Math.min(100, Math.max(0, ((value - sensor.min) / (sensor.max - sensor.min)) * 100))
+      : 50;
 
   const confirmDelete = () => {
-    Alert.alert(
-      'Xóa cảm biến',
-      `Bạn có chắc chắn muốn xóa cảm biến "${sensor.name}" không?`,
-      [
+    if (Platform.OS === 'web') {
+      const ok = typeof window !== 'undefined' ? window.confirm(`Xóa cảm biến "${sensor.name}"?`) : true;
+      if (ok) removeSensor(sensor.id);
+    } else {
+      Alert.alert('Xóa cảm biến', `Bạn có chắc chắn muốn xóa cảm biến "${sensor.name}" không?`, [
         { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Xóa',
-          style: 'destructive',
-          onPress: () => removeSensor(sensor.id),
-        },
-      ]
-    );
+        { text: 'Xóa', style: 'destructive', onPress: () => removeSensor(sensor.id) },
+      ]);
+    }
   };
 
   return (
     <View style={[styles.card, isWarning && (isDanger ? styles.cardDanger : styles.cardWarning)]}>
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <View style={[styles.iconBox, { backgroundColor: `${sensor.color || COLORS.primary}25` }]}>
+          <View style={[styles.iconBox, { backgroundColor: `${sensor.color || COLORS.primary}1F` }]}>
             <Ionicons
               name={sensor.icon || 'hardware-chip-outline'}
-              size={22}
+              size={19}
               color={sensor.color || COLORS.primary}
             />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle} numberOfLines={1}>{sensor.name}</Text>
-            <Text style={styles.locationText}>{sensor.location || 'Khu vực tự do'}</Text>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {sensor.name}
+            </Text>
+            <Text style={styles.locationText} numberOfLines={1}>
+              {sensor.location || 'Khu vực tự do'}
+            </Text>
           </View>
         </View>
 
@@ -61,18 +67,14 @@ export default function GenericSensorCard({ sensor }) {
                 isDanger ? styles.textDanger : isWarning ? styles.textWarning : styles.textNormal,
               ]}
             >
-              {sensor.status || (isDanger ? 'NGUY HIỂM' : isWarning ? 'CẢNH BÁO' : 'BÌNH THƯỜNG')}
+              {sensor.status || (isDanger ? 'NGUY HIỂM' : isWarning ? 'CẢNH BÁO' : 'AN TOÀN')}
             </Text>
           </View>
 
           {sensor.isCustom && (
-            <TouchableOpacity
-              onPress={confirmDelete}
-              style={styles.deleteBtn}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
-            </TouchableOpacity>
+            <ScalePressable onPress={confirmDelete} style={styles.deleteBtn} scaleTo={0.88}>
+              <Ionicons name="trash-outline" size={15} color={COLORS.textMuted} />
+            </ScalePressable>
           )}
         </View>
       </View>
@@ -84,88 +86,89 @@ export default function GenericSensorCard({ sensor }) {
             <Text style={styles.unitText}> {sensor.unit}</Text>
           </Text>
           <Text style={styles.rangeText}>
-            Dải đo: {sensor.min} - {sensor.max} {sensor.unit}
+            Ngưỡng: {sensor.warningThreshold} / {sensor.dangerThreshold} {sensor.unit}
           </Text>
         </View>
 
-        {/* Progress Bar */}
         <View style={styles.progressTrack}>
           <View
             style={[
               styles.progressFill,
               {
                 width: `${percent}%`,
-                backgroundColor: isDanger ? COLORS.danger : isWarning ? COLORS.warning : (sensor.color || COLORS.primary),
+                backgroundColor: isDanger
+                  ? COLORS.danger
+                  : isWarning
+                  ? COLORS.warning
+                  : sensor.color || COLORS.primary,
               },
             ]}
           />
-        </View>
-
-        <View style={styles.footerRow}>
-          <Text style={styles.footerText}>Ngưỡng cảnh báo: {sensor.warningThreshold} {sensor.unit}</Text>
-          <Text style={styles.footerText}>Nguy hiểm: {sensor.dangerThreshold} {sensor.unit}</Text>
         </View>
       </View>
     </View>
   );
 }
 
+export default React.memo(GenericSensorCard);
+
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.cardBg, // Nền trắng chuẩn Modern Light
-    borderRadius: SIZES.radiusLg,
-    padding: SIZES.lg,
+    backgroundColor: COLORS.cardBg,
+    borderRadius: SIZES.radiusMd,
+    padding: 13,
     borderWidth: 1,
-    borderColor: COLORS.border, // Viền slate-200 tinh gọn
-    marginBottom: SIZES.md,
+    borderColor: COLORS.border,
+    marginBottom: 10,
     ...SHADOWS.small,
   },
   cardWarning: {
-    borderColor: 'rgba(217, 119, 6, 0.4)',
-    backgroundColor: '#FFFBEB', // Nền vàng nhạt pastel cảnh báo
+    borderColor: COLORS.warningBorder,
+    backgroundColor: '#FFFBEB',
   },
   cardDanger: {
-    borderColor: 'rgba(220, 38, 38, 0.4)',
-    backgroundColor: '#FEF2F2', // Nền đỏ nhạt pastel báo động
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: '#FEF2F2',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SIZES.md,
+    marginBottom: 10,
+    gap: 8,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 9,
     flex: 1,
   },
   iconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cardTitle: {
-    fontSize: 16,
+    fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
   locationText: {
-    fontSize: 12,
-    color: COLORS.textSecondary, // Tương phản chuẩn WCAG AA
-    marginTop: 2,
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 1,
   },
   rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   statusPill: {
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: SIZES.radiusSm,
+    paddingVertical: 3,
+    borderRadius: SIZES.radiusFull,
   },
   pillNormal: {
     backgroundColor: COLORS.successMuted,
@@ -177,8 +180,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.dangerMuted,
   },
   statusText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
   },
   textNormal: {
     color: COLORS.success,
@@ -193,7 +196,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   body: {
-    gap: 10,
+    gap: 7,
   },
   valueRow: {
     flexDirection: 'row',
@@ -201,37 +204,28 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
   },
   valueLarge: {
-    fontSize: 26,
+    fontSize: 20,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   unitText: {
-    fontSize: 15,
+    fontSize: 12.5,
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
   rangeText: {
-    fontSize: 12,
-    color: COLORS.textSecondary, // Đảm bảo độ rõ nét
+    fontSize: 10.5,
+    color: COLORS.textMuted,
+    fontWeight: '600',
   },
   progressTrack: {
-    height: 8,
-    backgroundColor: '#F1F5F9', // Thanh trượt nền sáng thanh lịch
-    borderRadius: 4,
+    height: 6,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 3,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
   },
   progressFill: {
     height: '100%',
-    borderRadius: 4,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  footerText: {
-    fontSize: 12,
-    color: COLORS.textSecondary, // Khử anti-pattern LOW CONTRAST TEXT
+    borderRadius: 3,
   },
 });

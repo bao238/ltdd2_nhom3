@@ -11,7 +11,15 @@ import AddSensorModal from '../components/AddSensorModal';
 
 export default function DashboardScreen({ navigation, onNavigateTab }) {
   // Lấy dữ liệu và các hàm điều khiển từ ngữ cảnh IoT toàn cục
-  const { sensors, gateState, alerts, toggleGate, toggleLight, isLightOn, rfidInfo } = useIoT();
+  const {
+    sensors,
+    gateState,
+    alerts,
+    toggleGate,
+    toggleLight,
+    isLightOn,
+    rfidInfo,
+  } = useIoT();
   const [modalVisible, setModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -23,16 +31,20 @@ export default function DashboardScreen({ navigation, onNavigateTab }) {
     }, 800);
   };
 
-  // Tìm 2 cảm biến phần cứng chính (Nhiệt độ & Độ ẩm DHT11)
+  // Tìm các cảm biến phần cứng chính (Nhiệt độ, Độ ẩm DHT11, Cảm biến Lửa)
   const tempSensor = sensors.find(s => s.type === SENSOR_TYPES.TEMPERATURE);
   const humSensor = sensors.find(s => s.type === SENSOR_TYPES.HUMIDITY);
+  const flameSensor = sensors.find(s => s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame');
 
-  // Danh sách các cảm biến mở rộng tùy biến người dùng thêm vào
+  // Danh sách các cảm biến mở rộng (Cảm biến Lửa và các cảm biến tùy biến)
   const customSensors = sensors.filter(
     s =>
       s.type !== SENSOR_TYPES.TEMPERATURE &&
       s.type !== SENSOR_TYPES.HUMIDITY &&
-      s.type !== SENSOR_TYPES.GATE
+      s.type !== SENSOR_TYPES.GATE &&
+      s.type !== SENSOR_TYPES.WATER &&
+      s.id !== 'sensor_water' &&
+      s.id !== 'sensor_rain'
   );
 
   // Đếm số lượng cảm biến đang vượt ngưỡng báo động
@@ -100,6 +112,23 @@ export default function DashboardScreen({ navigation, onNavigateTab }) {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* ========================================================================= */}
+          {/* BANNER BÁO ĐỘNG CHÁY KHẨN CẤP (HIỆN NỔI BẬT KHI PHÁT HIỆN LỬA) */}
+          {/* ========================================================================= */}
+          {flameSensor && (flameSensor.value >= flameSensor.dangerThreshold || flameSensor.status === 'Phát hiện LỬA!') ? (
+            <View style={styles.emergencyFireBanner}>
+              <View style={styles.fireIconCircle}>
+                <Ionicons name="flame" size={22} color="#DC2626" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.emergencyFireTitle}>BÁO ĐỘNG KHẨN CẤP: PHÁT HIỆN LỬA!</Text>
+                <Text style={styles.emergencyFireSubtitle}>
+                  Cảm biến lửa GPIO 32 phát hiện nguồn lửa • Mức: {flameSensor.value}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
           {/* ========================================================================= */}
           {/* TRUNG TÂM MÔI TRƯỜNG PHÒNG KHÁCH: CARD DHT11 SIÊU CẤP ĐƯỢC NÂNG LÊN TẦNG 1 */}
@@ -482,5 +511,192 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textPrimary,
     flex: 1,
+  },
+  // Banner báo động cháy khẩn cấp
+  emergencyFireBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1.5,
+    borderColor: '#EF4444',
+    borderRadius: SIZES.radiusMd,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+    ...SHADOWS.small,
+  },
+  fireIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FCA5A5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emergencyFireTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#B91C1C',
+  },
+  emergencyFireSubtitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#991B1B',
+    marginTop: 2,
+  },
+  // Banner cảnh báo mưa / ngập nước khẩn cấp
+  emergencyRainBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E0F2FE',
+    borderWidth: 1.5,
+    borderColor: '#0284C7',
+    borderRadius: SIZES.radiusMd,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+    ...SHADOWS.small,
+  },
+  rainIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#BAE6FD',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emergencyRainTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  emergencyRainSubtitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#075985',
+    marginTop: 2,
+  },
+  // Card Giám sát Cảm biến Nước & Mưa Ban công (GPIO 34)
+  waterMonitorCard: {
+    backgroundColor: COLORS.cardBg,
+    borderRadius: SIZES.radiusLg,
+    padding: 14,
+    marginTop: 4,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    ...SHADOWS.small,
+  },
+  waterCardNormal: {
+    backgroundColor: COLORS.cardBg,
+    borderColor: COLORS.border,
+  },
+  waterCardNotice: {
+    backgroundColor: '#F0F9FF',
+    borderColor: '#BAE6FD',
+  },
+  waterCardWarning: {
+    backgroundColor: '#E0F2FE',
+    borderColor: '#38BDF8',
+  },
+  waterCardDanger: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#F87171',
+  },
+  waterCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  waterTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  waterIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  waterCardTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  waterCardSub: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 1,
+  },
+  waterStatusBadge: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: SIZES.radiusFull,
+  },
+  waterStatusText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  waterBodyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    marginBottom: 8,
+  },
+  waterValueLarge: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#0284C7',
+  },
+  waterUnitText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  waterHintText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    marginBottom: 4,
+  },
+  waterProgressTrack: {
+    height: 6,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  waterProgressFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  clothesActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 4,
+    gap: 10,
+  },
+  clothesHintText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 16,
+  },
+  clothesButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: SIZES.radiusMd,
+    ...SHADOWS.small,
+  },
+  clothesButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });
