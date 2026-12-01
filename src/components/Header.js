@@ -6,7 +6,7 @@ import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
 /**
- * Header tràn đều toàn màn hình trên Web & Mobile.
+ * Header tối giản: trên Desktop bỏ badge trùng với Sidebar, trên Mobile giữ đầy đủ tiện ích nhanh.
  */
 function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
   const { width } = useWindowDimensions();
@@ -22,45 +22,46 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
     : 'Chờ thiết bị';
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isWide && styles.containerWide]}>
       <View style={[styles.innerContainer, isWide && styles.innerContainerWide]}>
         <View style={styles.titleColumn}>
-          <View style={styles.brandRow}>
-            <View style={styles.brandDot} />
+          {subtitle ? (
             <Text style={styles.subtitle} numberOfLines={1}>
-              {subtitle || 'NHÀ THÔNG MINH • NHÓM 3'}
+              {subtitle}
             </Text>
-          </View>
+          ) : null}
           <Text style={[styles.title, isWide && styles.titleWide]} numberOfLines={1}>
-            {title || 'Trang Chủ'}
+            {title || 'Nhà Của Bạn'}
           </Text>
         </View>
 
         <View style={styles.actionsCluster}>
           {rightSlot}
 
-          <View
-            style={[
-              styles.connectionBadge,
-              isHardwareConnected ? styles.badgeConnected : styles.badgeDisconnected,
-            ]}
-          >
+          {!isWide && (
             <View
               style={[
-                styles.connectionDot,
-                { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
+                styles.connectionBadge,
+                isHardwareConnected ? styles.badgeConnected : styles.badgeDisconnected,
               ]}
-            />
-            <Text
-              style={[
-                styles.connectionText,
-                { color: isHardwareConnected ? '#065F46' : '#991B1B' },
-              ]}
-              numberOfLines={1}
             >
-              {badgeLabel}
-            </Text>
-          </View>
+              <View
+                style={[
+                  styles.connectionDot,
+                  { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.connectionText,
+                  { color: isHardwareConnected ? '#065F46' : '#991B1B' },
+                ]}
+                numberOfLines={1}
+              >
+                {badgeLabel}
+              </Text>
+            </View>
+          )}
 
           {onOpenAlerts && (
             <ScalePressable style={styles.circleButton} onPress={onOpenAlerts} scaleTo={0.9}>
@@ -75,7 +76,7 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
             </ScalePressable>
           )}
 
-          {onOpenSettings && (
+          {onOpenSettings && !isWide && (
             <ScalePressable style={styles.circleButton} onPress={onOpenSettings} scaleTo={0.9}>
               <Ionicons name="settings-outline" size={17} color={COLORS.textPrimary} />
             </ScalePressable>
@@ -95,6 +96,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
+  containerWide: {
+    backgroundColor: COLORS.background,
+    borderBottomWidth: 0,
+  },
   innerContainer: {
     width: '100%',
     maxWidth: SIZES.contentMaxWidth,
@@ -109,31 +114,18 @@ const styles = StyleSheet.create({
   },
   innerContainerWide: {
     paddingHorizontal: 28,
-    paddingTop: 16,
-    paddingBottom: 16,
+    paddingTop: 22,
+    paddingBottom: 6,
   },
   titleColumn: {
     flex: 1,
     justifyContent: 'center',
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  brandDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.primary,
-    marginRight: 6,
-  },
   subtitle: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.primary,
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+    marginBottom: 2,
   },
   title: {
     fontSize: 21,
@@ -142,7 +134,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
   },
   titleWide: {
-    fontSize: 24,
+    fontSize: 26,
+    letterSpacing: -0.6,
   },
   actionsCluster: {
     flexDirection: 'row',
@@ -152,7 +145,7 @@ const styles = StyleSheet.create({
   connectionBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: SIZES.radiusFull,
     borderWidth: 1,
@@ -172,14 +165,14 @@ const styles = StyleSheet.create({
     marginRight: 5,
   },
   connectionText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   circleButton: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: COLORS.cardSubtle,
+    backgroundColor: COLORS.cardBg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,

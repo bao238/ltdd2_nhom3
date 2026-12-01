@@ -23,23 +23,18 @@ import SettingsScreen from './src/screens/SettingsScreen';
 function MainApp() {
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState('Dashboard');
-  // Giữ các màn hình đã mở trong bộ nhớ để chuyển tab tức thì 0ms
   const [mountedTabs, setMountedTabs] = useState({ Dashboard: true });
 
   const {
     alerts,
     gateState,
-    isLightOn,
     isHardwareConnected,
     connectionSource,
     lastSyncLatencyMs,
   } = useIoT();
 
-  // Trên màn hình rộng (Desktop/Laptop/Tablet ngang): dùng bố cục Full-Screen có Sidebar trái
-  // Trên điện thoại hoặc cửa sổ hẹp: dùng bố cục Mobile App + Bottom Tab Bar
   const isWideLayout = Platform.OS === 'web' && width >= 820;
 
-  // Tiêm CSS Web giúp tràn full màn hình và khử delay 300ms khi chạm
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const styleId = 'smart-home-full-web-polish';
@@ -67,11 +62,11 @@ function MainApp() {
         box-sizing: border-box;
       }
       ::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
+        width: 5px;
+        height: 5px;
       }
       ::-webkit-scrollbar-thumb {
-        background: rgba(148, 163, 184, 0.45);
+        background: rgba(148, 163, 184, 0.38);
         border-radius: 9999px;
       }
       ::-webkit-scrollbar-track {
@@ -113,50 +108,26 @@ function MainApp() {
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
       ? `LAN ${lastSyncLatencyMs}ms`
       : connectionSource || 'Cloud Live'
-    : 'Chờ ESP32';
+    : 'Chờ thiết bị';
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" backgroundColor={COLORS.background} />
 
       <View style={[styles.rootLayout, isWideLayout && styles.rootLayoutWide]}>
-        {/* SIDEBAR TRÁI KHI XEM TRÊN MÀN HÌNH RỘNG (FULL MÀN HÌNH DESKTOP / TABLET) */}
+        {/* Sidebar gọn gàng cho Desktop Web */}
         {isWideLayout && (
           <View style={styles.sidebar}>
-            {/* Thương hiệu */}
             <View style={styles.sidebarBrand}>
               <View style={styles.brandLogoBox}>
-                <Ionicons name="home" size={20} color={COLORS.white} />
+                <Ionicons name="home" size={19} color={COLORS.white} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.brandTitle}>Smart Home</Text>
-                <Text style={styles.brandSub}>NHÓM 3 • ESP32 IOT</Text>
+                <Text style={styles.brandSub}>Nhóm 3 • IoT</Text>
               </View>
             </View>
 
-            {/* Thẻ trạng thái kết nối trực tiếp */}
-            <View
-              style={[
-                styles.sidebarConnCard,
-                isHardwareConnected ? styles.sidebarConnOn : styles.sidebarConnOff,
-              ]}
-            >
-              <View
-                style={[
-                  styles.connPulseDot,
-                  { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
-                ]}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.connTitle}>{statusText}</Text>
-                <Text style={styles.connSub}>
-                  {isHardwareConnected ? 'Đang đồng bộ thời gian thực' : 'Đang dò tín hiệu phần cứng'}
-                </Text>
-              </View>
-            </View>
-
-            {/* Danh sách 5 mục điều hướng */}
-            <Text style={styles.sidebarSectionLabel}>ĐIỀU HƯỚNG</Text>
             <View style={styles.sidebarNavList}>
               {tabs.map(tab => {
                 const isActive = activeTab === tab.key;
@@ -167,13 +138,11 @@ function MainApp() {
                     onPress={() => handleSelectTab(tab.key)}
                     scaleTo={0.97}
                   >
-                    <View style={[styles.sidebarIconBox, isActive && styles.sidebarIconBoxActive]}>
-                      <Ionicons
-                        name={isActive ? tab.activeIcon : tab.icon}
-                        size={19}
-                        color={isActive ? COLORS.white : COLORS.textSecondary}
-                      />
-                    </View>
+                    <Ionicons
+                      name={isActive ? tab.activeIcon : tab.icon}
+                      size={19}
+                      color={isActive ? COLORS.primary : COLORS.textSecondary}
+                    />
                     <Text
                       style={[
                         styles.sidebarNavLabel,
@@ -197,34 +166,33 @@ function MainApp() {
               })}
             </View>
 
-            {/* Tóm tắt trạng thái thiết bị ở chân Sidebar */}
-            <View style={styles.sidebarFooterCard}>
-              <Text style={styles.footerHeading}>Trạng thái nhanh</Text>
-              <View style={styles.footerStatusLine}>
-                <Ionicons
-                  name={gateState.isOpen ? 'lock-open' : 'lock-closed'}
-                  size={14}
-                  color={gateState.isOpen ? COLORS.warning : COLORS.success}
-                />
-                <Text style={styles.footerStatusText}>
-                  Cổng: {gateState.isOpen ? 'Đang mở (90°)' : 'Đã khóa (0°)'}
-                </Text>
-              </View>
-              <View style={styles.footerStatusLine}>
-                <Ionicons
-                  name={isLightOn ? 'bulb' : 'bulb-outline'}
-                  size={14}
-                  color={isLightOn ? '#CA8A04' : COLORS.textMuted}
-                />
-                <Text style={styles.footerStatusText}>
-                  Đèn D2: {isLightOn ? 'Đang bật' : 'Đang tắt'}
-                </Text>
-              </View>
+            {/* Thẻ trạng thái kết nối duy nhất ở đáy Sidebar */}
+            <View
+              style={[
+                styles.sidebarConnPill,
+                isHardwareConnected ? styles.sidebarConnOn : styles.sidebarConnOff,
+              ]}
+            >
+              <View
+                style={[
+                  styles.connPulseDot,
+                  { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.connTitle,
+                  { color: isHardwareConnected ? '#065F46' : '#991B1B' },
+                ]}
+                numberOfLines={1}
+              >
+                {statusText}
+              </Text>
             </View>
           </View>
         )}
 
-        {/* VÙNG NỘI DUNG CHÍNH TRÀN MÀN HÌNH */}
+        {/* Vùng nội dung chính */}
         <View style={styles.mainStage}>
           <View style={styles.contentArea}>
             {mountedTabs.Dashboard && (
@@ -269,7 +237,7 @@ function MainApp() {
             )}
           </View>
 
-          {/* THANH ĐIỀU HƯỚNG ĐÁY KHI DÙNG TRÊN ĐIỆN THOẠI / MÀN HÌNH NHỎ */}
+          {/* Bottom Tab Bar cho Mobile */}
           {!isWideLayout && (
             <View style={styles.tabBarContainer}>
               <View style={styles.tabBarInner}>
@@ -341,115 +309,61 @@ const styles = StyleSheet.create({
   rootLayoutWide: {
     flexDirection: 'row',
   },
-  // Sidebar bên trái cho Web Desktop / Tablet ngang
   sidebar: {
-    width: 248,
+    width: 224,
     backgroundColor: COLORS.cardBg,
     borderRightWidth: 1,
     borderRightColor: COLORS.border,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 20,
-    justifyContent: 'flex-start',
+    justifyContent: 'space-between',
   },
   sidebarBrand: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
-    marginBottom: 18,
-    paddingHorizontal: 4,
+    gap: 10,
+    paddingHorizontal: 6,
+    marginBottom: 22,
   },
   brandLogoBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
     ...SHADOWS.small,
   },
   brandTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
   },
   brandSub: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.primary,
-    marginTop: 1,
-  },
-  sidebarConnCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: SIZES.radiusMd,
-    borderWidth: 1,
-    marginBottom: 20,
-  },
-  sidebarConnOn: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  sidebarConnOff: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-  },
-  connPulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  connTitle: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  connSub: {
-    fontSize: 10.5,
-    color: COLORS.textSecondary,
-    marginTop: 1,
-  },
-  sidebarSectionLabel: {
-    fontSize: 10.5,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '600',
     color: COLORS.textMuted,
-    letterSpacing: 0.8,
-    marginBottom: 8,
-    paddingHorizontal: 6,
   },
   sidebarNavList: {
-    gap: 6,
+    gap: 4,
     flex: 1,
   },
   sidebarNavItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
+    gap: 11,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: SIZES.radiusMd,
   },
   sidebarNavItemActive: {
     backgroundColor: COLORS.primaryMuted,
   },
-  sidebarIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: COLORS.cardSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sidebarIconBoxActive: {
-    backgroundColor: COLORS.primary,
-  },
   sidebarNavLabel: {
     flex: 1,
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: COLORS.textSecondary,
   },
   sidebarNavLabelActive: {
@@ -468,31 +382,31 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
   },
-  sidebarFooterCard: {
-    backgroundColor: COLORS.cardSubtle,
-    borderRadius: SIZES.radiusMd,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 6,
-  },
-  footerHeading: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginBottom: 2,
-  },
-  footerStatusLine: {
+  sidebarConnPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: SIZES.radiusMd,
+    borderWidth: 1,
   },
-  footerStatusText: {
+  sidebarConnOn: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  sidebarConnOff: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  connPulseDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  connTitle: {
     fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
+    fontWeight: '800',
   },
   mainStage: {
     flex: 1,
@@ -516,7 +430,6 @@ const styles = StyleSheet.create({
     zIndex: 0,
     display: 'none',
   },
-  // Bottom Tab Bar cho màn hình Mobile
   tabBarContainer: {
     width: '100%',
     backgroundColor: COLORS.cardBg,

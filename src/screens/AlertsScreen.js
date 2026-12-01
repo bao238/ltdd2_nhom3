@@ -10,7 +10,7 @@ export default function AlertsScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
   const isWide = Platform.OS === 'web' && width >= 820;
 
-  const { alerts, clearAlerts, dismissAlert, triggerSimulationEvent } = useIoT();
+  const { alerts, clearAlerts, dismissAlert } = useIoT();
   const [filter, setFilter] = useState('all');
 
   const dangerCount = alerts.filter(a => a.type === 'danger').length;
@@ -34,61 +34,11 @@ export default function AlertsScreen({ onNavigateTab }) {
     }
   };
 
-  const clearGateLogsOnly = () => {
-    const runClean = () => {
-      alerts.forEach(a => {
-        if (a.id.startsWith('alert_gate_')) dismissAlert(a.id);
-      });
-    };
-    if (Platform.OS === 'web') {
-      const ok = typeof window !== 'undefined' ? window.confirm('Dọn dẹp các thông báo đóng/mở cổng thông thường?') : true;
-      if (ok) runClean();
-    } else {
-      Alert.alert('Dọn thông báo cổng', 'Dọn dẹp các thông báo đóng/mở cổng thông thường?', [
-        { text: 'Hủy', style: 'cancel' },
-        { text: 'Dọn dẹp', onPress: runClean },
-      ]);
-    }
-  };
-
-  const gateAlertsCount = alerts.filter(a => a.id.startsWith('alert_gate_')).length;
-
-  const summaryItems = [
-    {
-      label: 'Trạng thái nhà',
-      value: dangerCount > 0 ? 'Nguy cấp' : 'An toàn',
-      color: dangerCount > 0 ? COLORS.danger : COLORS.success,
-      bg: dangerCount > 0 ? '#FEF2F2' : '#ECFDF5',
-      icon: dangerCount > 0 ? 'shield-outline' : 'shield-checkmark',
-    },
-    {
-      label: 'Báo động',
-      value: String(dangerCount),
-      color: COLORS.danger,
-      bg: '#FEF2F2',
-      icon: 'alert-circle',
-    },
-    {
-      label: 'Cảnh báo',
-      value: String(warningCount),
-      color: COLORS.warning,
-      bg: '#FFFBEB',
-      icon: 'warning',
-    },
-    {
-      label: 'Hoạt động',
-      value: String(infoCount),
-      color: COLORS.primary,
-      bg: '#EFF6FF',
-      icon: 'information-circle',
-    },
-  ];
-
   return (
     <View style={styles.container}>
       <Header
         title="Thông Báo"
-        subtitle="AN NINH & NHẬT KÝ"
+        subtitle={dangerCount > 0 ? `${dangerCount} cảnh báo khẩn cấp` : 'Hệ thống đang an toàn'}
         onOpenSettings={() => onNavigateTab && onNavigateTab('Settings')}
         rightSlot={
           alerts.length > 0 ? (
@@ -105,20 +55,7 @@ export default function AlertsScreen({ onNavigateTab }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.pageInner}>
-          <View style={[styles.summaryGrid, isWide && styles.summaryGridWide]}>
-            {summaryItems.map((item, idx) => (
-              <View key={idx} style={[styles.summaryCard, isWide ? styles.summaryCardWide : styles.summaryCardMobile]}>
-                <View style={[styles.summaryIconBox, { backgroundColor: item.bg }]}>
-                  <Ionicons name={item.icon} size={18} color={item.color} />
-                </View>
-                <View>
-                  <Text style={[styles.summaryValue, { color: item.color }]}>{item.value}</Text>
-                  <Text style={styles.summaryLabel}>{item.label}</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
+          {/* Thanh lọc gọn gàng */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll} contentContainerStyle={styles.filterRow}>
             <ScalePressable
               style={[styles.filterChip, filter === 'all' && styles.filterChipActive]}
@@ -164,81 +101,13 @@ export default function AlertsScreen({ onNavigateTab }) {
             </ScalePressable>
           </ScrollView>
 
-          <View style={styles.demoCard}>
-            <View style={styles.demoHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Ionicons name="flask-outline" size={15} color={COLORS.primary} />
-                <Text style={styles.demoTitle}>Kiểm thử cảnh báo nhanh</Text>
-              </View>
-              {gateAlertsCount > 2 && (
-                <ScalePressable onPress={clearGateLogsOnly} style={styles.clearGateBtn}>
-                  <Text style={styles.clearGateText}>Dọn cổng ({gateAlertsCount})</Text>
-                </ScalePressable>
-              )}
-            </View>
-
-            <View style={[styles.demoGrid, isWide && styles.demoGridWide]}>
-              <ScalePressable
-                containerStyle={isWide ? styles.demoFlexWide : styles.demoFlexMobile}
-                style={styles.demoBtn}
-                onPress={() => triggerSimulationEvent('fire_alert')}
-                scaleTo={0.95}
-              >
-                <View style={[styles.demoBtnIcon, { backgroundColor: '#FFEDD5' }]}>
-                  <Ionicons name="flame" size={15} color={COLORS.flame} />
-                </View>
-                <Text style={styles.demoBtnText}>Báo cháy</Text>
-              </ScalePressable>
-
-              <ScalePressable
-                containerStyle={isWide ? styles.demoFlexWide : styles.demoFlexMobile}
-                style={styles.demoBtn}
-                onPress={() => triggerSimulationEvent('loud_sound')}
-                scaleTo={0.95}
-              >
-                <View style={[styles.demoBtnIcon, { backgroundColor: '#FEF3C7' }]}>
-                  <Ionicons name="volume-high" size={15} color={COLORS.warning} />
-                </View>
-                <Text style={styles.demoBtnText}>Tiếng ồn 95dB</Text>
-              </ScalePressable>
-
-              <ScalePressable
-                containerStyle={isWide ? styles.demoFlexWide : styles.demoFlexMobile}
-                style={styles.demoBtn}
-                onPress={() => triggerSimulationEvent('high_temp')}
-                scaleTo={0.95}
-              >
-                <View style={[styles.demoBtnIcon, { backgroundColor: '#FEE2E2' }]}>
-                  <Ionicons name="thermometer" size={15} color={COLORS.danger} />
-                </View>
-                <Text style={styles.demoBtnText}>Quá nhiệt 41.5°</Text>
-              </ScalePressable>
-
-              <ScalePressable
-                containerStyle={isWide ? styles.demoFlexWide : styles.demoFlexMobile}
-                style={styles.demoBtn}
-                onPress={() => triggerSimulationEvent('invalid_rfid')}
-                scaleTo={0.95}
-              >
-                <View style={[styles.demoBtnIcon, { backgroundColor: '#F3E8FF' }]}>
-                  <Ionicons name="card" size={15} color={COLORS.gate} />
-                </View>
-                <Text style={styles.demoBtnText}>Thẻ RFID lạ</Text>
-              </ScalePressable>
-            </View>
-          </View>
-
           {filteredAlerts.length === 0 ? (
             <View style={styles.emptyBox}>
               <View style={styles.emptyIconCircle}>
-                <Ionicons name="shield-checkmark" size={34} color={COLORS.success} />
+                <Ionicons name="shield-checkmark" size={32} color={COLORS.success} />
               </View>
-              <Text style={styles.emptyTitle}>Hệ thống an toàn</Text>
-              <Text style={styles.emptyDesc}>
-                {filter === 'all'
-                  ? 'Chưa có thông báo hoặc cảnh báo nào.'
-                  : 'Không có thông báo nào trong mục này.'}
-              </Text>
+              <Text style={styles.emptyTitle}>Không có thông báo</Text>
+              <Text style={styles.emptyDesc}>Mọi thiết bị đang hoạt động ổn định.</Text>
             </View>
           ) : (
             <View style={styles.alertsList}>
@@ -253,7 +122,6 @@ export default function AlertsScreen({ onNavigateTab }) {
                       styles.alertCard,
                       isDanger && styles.alertCardDanger,
                       isWarning && styles.alertCardWarning,
-                      !isDanger && !isWarning && styles.alertCardInfo,
                     ]}
                   >
                     <View
@@ -275,29 +143,14 @@ export default function AlertsScreen({ onNavigateTab }) {
 
                     <View style={styles.alertContent}>
                       <View style={styles.alertMetaRow}>
-                        <View
+                        <Text
                           style={[
-                            styles.badgePill,
-                            isDanger
-                              ? styles.badgeDanger
-                              : isWarning
-                              ? styles.badgeWarning
-                              : styles.badgeInfo,
+                            styles.badgeText,
+                            { color: isDanger ? COLORS.danger : isWarning ? '#B45309' : COLORS.primary },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.badgePillText,
-                              isDanger
-                                ? styles.badgeDangerText
-                                : isWarning
-                                ? styles.badgeWarningText
-                                : styles.badgeInfoText,
-                            ]}
-                          >
-                            {isDanger ? 'BÁO ĐỘNG' : isWarning ? 'CẢNH BÁO' : 'HOẠT ĐỘNG'}
-                          </Text>
-                        </View>
+                          {isDanger ? 'BÁO ĐỘNG' : isWarning ? 'CẢNH BÁO' : 'HOẠT ĐỘNG'}
+                        </Text>
                         <Text style={styles.alertTime}>{alert.time}</Text>
                       </View>
 
@@ -333,12 +186,12 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: SIZES.lg,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 28,
   },
   contentWide: {
     paddingHorizontal: 28,
-    paddingTop: 20,
+    paddingTop: 14,
     paddingBottom: 36,
   },
   pageInner: {
@@ -361,49 +214,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: COLORS.danger,
-  },
-  summaryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 14,
-  },
-  summaryGridWide: {
-    flexWrap: 'nowrap',
-  },
-  summaryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusMd,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  summaryCardMobile: {
-    width: '48.5%',
-  },
-  summaryCardWide: {
-    flex: 1,
-  },
-  summaryIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  summaryValue: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  summaryLabel: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
   },
   filterScroll: {
     marginBottom: 14,
@@ -461,102 +271,34 @@ const styles = StyleSheet.create({
   filterTextInfo: {
     color: COLORS.primary,
   },
-  demoCard: {
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusLg,
-    padding: 14,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  demoHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  demoTitle: {
-    fontSize: 12.5,
-    color: COLORS.textSecondary,
-    fontWeight: '800',
-  },
-  clearGateBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 9,
-    borderRadius: SIZES.radiusSm,
-    backgroundColor: COLORS.primaryMuted,
-  },
-  clearGateText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  demoGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  demoGridWide: {
-    flexWrap: 'nowrap',
-  },
-  demoFlexMobile: {
-    width: '48.5%',
-  },
-  demoFlexWide: {
-    flex: 1,
-  },
-  demoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 11,
-    borderRadius: SIZES.radiusSm,
-    backgroundColor: COLORS.cardSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  demoBtnIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  demoBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
   emptyBox: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 44,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
     borderWidth: 1,
-    borderColor: '#BBF7D0',
+    borderColor: COLORS.border,
     paddingHorizontal: 20,
     marginTop: 4,
   },
   emptyIconCircle: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: '#DCFCE7',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#ECFDF5',
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
-    color: '#15803D',
+    color: COLORS.textPrimary,
     marginTop: 10,
   },
   emptyDesc: {
     fontSize: 12.5,
-    color: '#166534',
+    color: COLORS.textSecondary,
     textAlign: 'center',
     marginTop: 4,
   },
@@ -582,13 +324,9 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
     backgroundColor: '#FFFBEB',
   },
-  alertCardInfo: {
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.cardBg,
-  },
   alertIconCircle: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
@@ -600,33 +338,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 3,
+    marginBottom: 2,
   },
-  badgePill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 5,
-  },
-  badgeDanger: {
-    backgroundColor: '#FEE2E2',
-  },
-  badgeDangerText: {
-    color: COLORS.danger,
-  },
-  badgeWarning: {
-    backgroundColor: '#FEF3C7',
-  },
-  badgeWarningText: {
-    color: '#B45309',
-  },
-  badgeInfo: {
-    backgroundColor: '#E0F2FE',
-  },
-  badgeInfoText: {
-    color: COLORS.primary,
-  },
-  badgePillText: {
-    fontSize: 9.5,
+  badgeText: {
+    fontSize: 10,
     fontWeight: '800',
   },
   alertTime: {
@@ -651,6 +366,6 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+    backgroundColor: COLORS.cardSubtle,
   },
 });

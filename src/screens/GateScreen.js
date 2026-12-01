@@ -10,7 +10,7 @@ export default function GateScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
   const isWide = Platform.OS === 'web' && width >= 820;
 
-  const { gateState, toggleGate, updateGateMode, rfidInfo, clearGateLogs, triggerSimulationEvent } = useIoT();
+  const { gateState, toggleGate, updateGateMode, rfidInfo, clearGateLogs } = useIoT();
   const isOpen = gateState.isOpen;
 
   const [selectedDelay, setSelectedDelay] = useState(gateState.autoCloseDelaySec || 10);
@@ -47,7 +47,7 @@ export default function GateScreen({ onNavigateTab }) {
     <View style={styles.container}>
       <Header
         title="Kiểm Soát Cổng"
-        subtitle="BẢO MẬT & RA VÀO"
+        subtitle={isOpen ? 'Trạng thái: Đang mở' : 'Trạng thái: Đã khóa an toàn'}
         onOpenAlerts={() => onNavigateTab && onNavigateTab('Alerts')}
         onOpenSettings={() => onNavigateTab && onNavigateTab('Settings')}
       />
@@ -57,9 +57,8 @@ export default function GateScreen({ onNavigateTab }) {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.pageInner}>
-          {/* Bố cục 2 cột trên Desktop Web, 1 cột trên Mobile */}
           <View style={[styles.topGrid, isWide && styles.topGridWide]}>
-            {/* Cột trái: Điều khiển cổng + Tự động đóng */}
+            {/* Điều khiển cổng chính */}
             <View style={[styles.gridCol, isWide && { flex: 1 }]}>
               <View style={[styles.gateVisualCard, isOpen ? styles.gateCardOpen : styles.gateCardClosed]}>
                 <View style={styles.compactHeaderRow}>
@@ -73,17 +72,11 @@ export default function GateScreen({ onNavigateTab }) {
 
                   <View style={styles.compactTextGroup}>
                     <Text style={styles.gateStatusTitle}>
-                      {isOpen ? 'CỔNG ĐANG MỞ' : 'CỔNG ĐÃ KHÓA AN TOÀN'}
+                      {isOpen ? 'Cổng Đang Mở' : 'Cổng Đã Khóa'}
                     </Text>
                     <Text style={styles.gateStatusDesc}>
-                      {isOpen
-                        ? 'Đang mở • Bấm nút bên dưới để khóa ngay'
-                        : 'Đang khóa • Quẹt thẻ RFID hoặc bấm mở'}
+                      {isOpen ? 'Chạm nút bên dưới để khóa cổng' : 'Quẹt thẻ RFID hoặc chạm để mở'}
                     </Text>
-                  </View>
-
-                  <View style={styles.hardwareMiniTag}>
-                    <Text style={styles.hardwareMiniTagText}>SG90 • {isOpen ? '90°' : '0°'}</Text>
                   </View>
                 </View>
 
@@ -94,22 +87,22 @@ export default function GateScreen({ onNavigateTab }) {
                 >
                   <Ionicons name={isOpen ? 'lock-closed' : 'key'} size={18} color={COLORS.white} />
                   <Text style={styles.compactGateBtnText}>
-                    {isOpen ? 'Nhấn để Khóa Cổng' : 'Nhấn để Mở Cổng'}
+                    {isOpen ? 'Khóa Cổng Ngay' : 'Mở Cổng'}
                   </Text>
                 </ScalePressable>
               </View>
+            </View>
 
+            {/* Tự động đóng + Thẻ RFID */}
+            <View style={[styles.gridCol, isWide && { flex: 1 }]}>
               <View style={styles.configCard}>
                 <View style={styles.configHeader}>
                   <View style={{ flex: 1, paddingRight: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Ionicons name="timer-outline" size={17} color={COLORS.textPrimary} />
-                      <Text style={styles.configTitle}>Tự động đóng cổng</Text>
-                    </View>
+                    <Text style={styles.configTitle}>Tự động đóng cổng</Text>
                     <Text style={styles.configSubtitle}>
                       {gateState.mode === 'Auto-Close'
-                        ? `Đang bật (tự động khóa sau ${selectedDelay}s)`
-                        : 'Đang tắt (chỉ đóng thủ công)'}
+                        ? `Tự khóa sau ${selectedDelay} giây`
+                        : 'Đang tắt (đóng thủ công)'}
                     </Text>
                   </View>
 
@@ -132,7 +125,6 @@ export default function GateScreen({ onNavigateTab }) {
 
                 {gateState.mode === 'Auto-Close' && (
                   <View style={styles.delaySelectorArea}>
-                    <Text style={styles.delayLabel}>Thời gian chờ tự động đóng:</Text>
                     <View style={styles.delayChipsRow}>
                       {delays.map(sec => (
                         <ScalePressable
@@ -156,19 +148,10 @@ export default function GateScreen({ onNavigateTab }) {
                   </View>
                 )}
               </View>
-            </View>
 
-            {/* Cột phải: RFID RC522 + Thao tác nhanh */}
-            <View style={[styles.gridCol, isWide && { flex: 1 }]}>
               <View style={styles.rfidHardwareCard}>
                 <View style={styles.rfidHardwareHeader}>
-                  <View style={styles.rfidHeaderLeft}>
-                    <View style={styles.rfidChipIconBox}>
-                      <Ionicons name="radio-outline" size={16} color={COLORS.accent} />
-                    </View>
-                    <Text style={styles.rfidHardwareTitle}>Đầu Đọc Thẻ RFID RC522</Text>
-                  </View>
-
+                  <Text style={styles.rfidHardwareTitle}>Thẻ RFID</Text>
                   <View
                     style={[
                       styles.rfidLivePill,
@@ -178,26 +161,9 @@ export default function GateScreen({ onNavigateTab }) {
                             ? COLORS.successMuted
                             : COLORS.dangerMuted
                           : COLORS.primaryMuted,
-                        borderColor: rfidInfo?.lastUid
-                          ? rfidInfo.isValid
-                            ? COLORS.successBorder
-                            : COLORS.dangerBorder
-                          : COLORS.primaryBorder,
                       },
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.rfidLiveDot,
-                        {
-                          backgroundColor: rfidInfo?.lastUid
-                            ? rfidInfo.isValid
-                              ? COLORS.success
-                              : COLORS.danger
-                            : COLORS.primary,
-                        },
-                      ]}
-                    />
                     <Text
                       style={[
                         styles.rfidLiveText,
@@ -210,107 +176,30 @@ export default function GateScreen({ onNavigateTab }) {
                         },
                       ]}
                     >
-                      {rfidInfo?.lastUid ? (rfidInfo.isValid ? 'HỢP LỆ' : 'TỪ CHỐI') : 'SẴN SÀNG'}
+                      {rfidInfo?.lastUid ? (rfidInfo.isValid ? 'Hợp lệ' : 'Từ chối') : 'Sẵn sàng'}
                     </Text>
                   </View>
                 </View>
 
                 <View style={styles.rfidGridRow}>
                   <View style={styles.rfidStatBox}>
-                    <Text style={styles.rfidStatLabel}>Thẻ vừa quét</Text>
+                    <Text style={styles.rfidStatLabel}>Vừa quét</Text>
                     <Text style={[styles.rfidStatValue, { color: COLORS.primary }]} numberOfLines={1}>
-                      {rfidInfo?.lastUid || 'Chưa quét'}
+                      {rfidInfo?.lastUid || '--'}
                     </Text>
                   </View>
-
                   <View style={styles.rfidStatBox}>
-                    <Text style={styles.rfidStatLabel}>Thẻ Master</Text>
+                    <Text style={styles.rfidStatLabel}>Thẻ chủ</Text>
                     <Text style={[styles.rfidStatValue, { color: COLORS.accent }]} numberOfLines={1}>
                       {rfidInfo?.masterUid || '620F0307'}
                     </Text>
                   </View>
-
                   <View style={styles.rfidStatBox}>
                     <Text style={styles.rfidStatLabel}>Thời gian</Text>
                     <Text style={[styles.rfidStatValue, { color: COLORS.textPrimary }]} numberOfLines={1}>
-                      {rfidInfo?.lastScanTime || 'Vừa xong'}
+                      {rfidInfo?.lastScanTime || '--'}
                     </Text>
                   </View>
-                </View>
-              </View>
-
-              <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionHeader}>Thao Tác Nhanh</Text>
-                <Text style={styles.sectionHint}>4 phương thức</Text>
-              </View>
-
-              <View style={styles.quickActionsContainer}>
-                <View style={styles.quickRow}>
-                  <ScalePressable
-                    containerStyle={styles.quickFlex}
-                    style={styles.quickColCard}
-                    onPress={() => toggleGate('Quẹt thẻ RFID Master')}
-                    scaleTo={0.96}
-                  >
-                    <View style={[styles.gridIconBox, { backgroundColor: '#EFF6FF' }]}>
-                      <Ionicons name="card" size={18} color={COLORS.primary} />
-                    </View>
-                    <View style={styles.gridTextBox}>
-                      <Text style={styles.gridTitle} numberOfLines={1}>Thẻ Master</Text>
-                      <Text style={styles.gridSub} numberOfLines={1}>Hợp lệ</Text>
-                    </View>
-                  </ScalePressable>
-
-                  <ScalePressable
-                    containerStyle={styles.quickFlex}
-                    style={styles.quickColCard}
-                    onPress={() => toggleGate('Nút bấm cơ học')}
-                    scaleTo={0.96}
-                  >
-                    <View style={[styles.gridIconBox, { backgroundColor: '#ECFDF5' }]}>
-                      <Ionicons name="radio-button-on" size={18} color={COLORS.success} />
-                    </View>
-                    <View style={styles.gridTextBox}>
-                      <Text style={styles.gridTitle} numberOfLines={1}>Nút Bấm Tường</Text>
-                      <Text style={styles.gridSub} numberOfLines={1}>Điều khiển cơ</Text>
-                    </View>
-                  </ScalePressable>
-                </View>
-
-                <View style={styles.quickRow}>
-                  <ScalePressable
-                    containerStyle={styles.quickFlex}
-                    style={styles.quickColCard}
-                    onPress={() => {
-                      toggleGate('Mở nhanh 5 giây');
-                      updateGateMode('Auto-Close', 5);
-                      setSelectedDelay(5);
-                    }}
-                    scaleTo={0.96}
-                  >
-                    <View style={[styles.gridIconBox, { backgroundColor: '#EEF2FF' }]}>
-                      <Ionicons name="flash" size={18} color={COLORS.accent} />
-                    </View>
-                    <View style={styles.gridTextBox}>
-                      <Text style={styles.gridTitle} numberOfLines={1}>Mở Nhanh 5s</Text>
-                      <Text style={styles.gridSub} numberOfLines={1}>Tự khóa sau 5s</Text>
-                    </View>
-                  </ScalePressable>
-
-                  <ScalePressable
-                    containerStyle={styles.quickFlex}
-                    style={styles.quickColCard}
-                    onPress={() => triggerSimulationEvent && triggerSimulationEvent('invalid_rfid')}
-                    scaleTo={0.96}
-                  >
-                    <View style={[styles.gridIconBox, { backgroundColor: '#FEF2F2' }]}>
-                      <Ionicons name="warning" size={18} color={COLORS.danger} />
-                    </View>
-                    <View style={styles.gridTextBox}>
-                      <Text style={styles.gridTitle} numberOfLines={1}>Thẻ Lạ Đột Nhập</Text>
-                      <Text style={styles.gridSub} numberOfLines={1}>Cảnh báo thử</Text>
-                    </View>
-                  </ScalePressable>
                 </View>
               </View>
             </View>
@@ -318,10 +207,7 @@ export default function GateScreen({ onNavigateTab }) {
 
           {/* Nhật ký đóng/mở cổng */}
           <View style={styles.logSectionHeader}>
-            <View>
-              <Text style={styles.sectionHeader}>Nhật Ký Đóng / Mở</Text>
-              <Text style={styles.logCountText}>{allLogs.length} lượt ghi nhận</Text>
-            </View>
+            <Text style={styles.sectionHeader}>Nhật Ký Ra Vào ({allLogs.length})</Text>
 
             <View style={styles.logHeaderActions}>
               {allLogs.length > 6 && (
@@ -342,8 +228,7 @@ export default function GateScreen({ onNavigateTab }) {
           <View style={styles.logsList}>
             {allLogs.length === 0 ? (
               <View style={styles.emptyLogsBox}>
-                <Ionicons name="document-text-outline" size={28} color={COLORS.textMuted} />
-                <Text style={styles.emptyLogsText}>Chưa có lượt đóng/mở nào được ghi nhận.</Text>
+                <Text style={styles.emptyLogsText}>Chưa có lượt đóng/mở nào.</Text>
               </View>
             ) : (
               displayedLogs.map((log, idx) => {
@@ -384,12 +269,12 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: SIZES.lg,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 28,
   },
   contentWide: {
     paddingHorizontal: 28,
-    paddingTop: 20,
+    paddingTop: 16,
     paddingBottom: 36,
   },
   pageInner: {
@@ -413,7 +298,7 @@ const styles = StyleSheet.create({
   gateVisualCard: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 16,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
     ...SHADOWS.small,
@@ -427,47 +312,28 @@ const styles = StyleSheet.create({
   compactHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 14,
-    position: 'relative',
+    marginBottom: 16,
   },
   compactIconCircle: {
     width: 48,
     height: 48,
-    borderRadius: 16,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   compactTextGroup: {
     flex: 1,
-    paddingRight: 72,
   },
   gateStatusTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   gateStatusDesc: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 2,
-    lineHeight: 16,
-  },
-  hardwareMiniTag: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    backgroundColor: COLORS.primaryMuted,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: SIZES.radiusSm,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-  },
-  hardwareMiniTagText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    color: COLORS.primary,
   },
   compactGateBtn: {
     flexDirection: 'row',
@@ -490,142 +356,10 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '800',
   },
-  rfidHardwareCard: {
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusLg,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  rfidHardwareHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  rfidHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  rfidChipIconBox: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
-    backgroundColor: COLORS.accentMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rfidHardwareTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  rfidLivePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 3,
-    paddingHorizontal: 9,
-    borderRadius: SIZES.radiusFull,
-    borderWidth: 1,
-    gap: 5,
-  },
-  rfidLiveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  rfidLiveText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
-  rfidGridRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  rfidStatBox: {
-    flex: 1,
-    backgroundColor: COLORS.cardSubtle,
-    paddingVertical: 9,
-    paddingHorizontal: 8,
-    borderRadius: SIZES.radiusSm,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    alignItems: 'center',
-  },
-  rfidStatLabel: {
-    fontSize: 10.5,
-    color: COLORS.textSecondary,
-    marginBottom: 2,
-    fontWeight: '600',
-  },
-  rfidStatValue: {
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: -4,
-  },
-  sectionHeader: {
-    fontSize: 14.5,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  sectionHint: {
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    fontWeight: '600',
-  },
-  quickActionsContainer: {
-    gap: 10,
-  },
-  quickRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  quickFlex: {
-    flex: 1,
-  },
-  quickColCard: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusMd,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.small,
-  },
-  gridIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gridTextBox: {
-    flex: 1,
-  },
-  gridTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  gridSub: {
-    fontSize: 10.5,
-    color: COLORS.textSecondary,
-    marginTop: 1,
-  },
   configCard: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 15,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
     ...SHADOWS.small,
@@ -676,12 +410,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.borderLight,
   },
-  delayLabel: {
-    fontSize: 11.5,
-    color: COLORS.textSecondary,
-    marginBottom: 7,
-    fontWeight: '600',
-  },
   delayChipsRow: {
     flexDirection: 'row',
     gap: 8,
@@ -707,16 +435,66 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontWeight: '800',
   },
+  rfidHardwareCard: {
+    backgroundColor: COLORS.cardBg,
+    borderRadius: SIZES.radiusLg,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOWS.small,
+  },
+  rfidHardwareHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  rfidHardwareTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  rfidLivePill: {
+    paddingVertical: 3,
+    paddingHorizontal: 9,
+    borderRadius: SIZES.radiusFull,
+  },
+  rfidLiveText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  rfidGridRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rfidStatBox: {
+    flex: 1,
+    backgroundColor: COLORS.cardSubtle,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: SIZES.radiusSm,
+    alignItems: 'center',
+  },
+  rfidStatLabel: {
+    fontSize: 10.5,
+    color: COLORS.textSecondary,
+    marginBottom: 2,
+    fontWeight: '600',
+  },
+  rfidStatValue: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
   logSectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     marginBottom: 10,
   },
-  logCountText: {
-    fontSize: 11.5,
-    color: COLORS.textSecondary,
-    marginTop: 2,
+  sectionHeader: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
   },
   logHeaderActions: {
     flexDirection: 'row',
@@ -759,8 +537,7 @@ const styles = StyleSheet.create({
   emptyLogsBox: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 28,
-    gap: 6,
+    paddingVertical: 26,
   },
   emptyLogsText: {
     fontSize: 12.5,
