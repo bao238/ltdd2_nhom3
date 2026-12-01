@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, useWindowDimensions, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
@@ -7,6 +7,9 @@ import Header from '../components/Header';
 import ScalePressable from '../components/ScalePressable';
 
 export default function HistoryScreen({ onNavigateTab }) {
+  const { width } = useWindowDimensions();
+  const isWide = Platform.OS === 'web' && width >= 820;
+
   const { sensors, gateState, rfidInfo } = useIoT();
 
   const tempSensor = sensors.find(s => s.type === 'temperature') || sensors[0];
@@ -40,160 +43,169 @@ export default function HistoryScreen({ onNavigateTab }) {
         title="Thống Kê"
         subtitle="BIỂU ĐỒ MÔI TRƯỜNG"
         onOpenAlerts={() => onNavigateTab && onNavigateTab('Alerts')}
+        onOpenSettings={() => onNavigateTab && onNavigateTab('Settings')}
       />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Khối chọn nhanh Nhiệt độ / Độ ẩm */}
-        <View style={styles.twinCard}>
-          <ScalePressable
-            containerStyle={styles.colFlex}
-            style={[styles.sensorCol, activeChart === 'temp' && styles.sensorColActiveTemp]}
-            onPress={() => setActiveChart('temp')}
-            scaleTo={0.97}
-          >
-            <View style={styles.colHeaderRow}>
-              <View style={[styles.iconCircle, { backgroundColor: '#FEE2E2' }]}>
-                <Ionicons name="thermometer" size={17} color="#E11D48" />
+      <ScrollView
+        contentContainerStyle={[styles.content, isWide && styles.contentWide]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.pageInner}>
+          {/* Khối chọn nhanh Nhiệt độ / Độ ẩm */}
+          <View style={styles.twinCard}>
+            <ScalePressable
+              containerStyle={styles.colFlex}
+              style={[styles.sensorCol, activeChart === 'temp' && styles.sensorColActiveTemp]}
+              onPress={() => setActiveChart('temp')}
+              scaleTo={0.98}
+            >
+              <View style={styles.colHeaderRow}>
+                <View style={[styles.iconCircle, { backgroundColor: '#FEE2E2' }]}>
+                  <Ionicons name="thermometer" size={18} color="#E11D48" />
+                </View>
+                <Text style={styles.colLabel}>Nhiệt độ</Text>
               </View>
-              <Text style={styles.colLabel}>Nhiệt độ</Text>
-            </View>
 
-            <Text style={styles.colValueLarge}>
-              {tempSensor?.value ?? '--'}
-              <Text style={styles.colUnit}> °C</Text>
-            </Text>
+              <Text style={styles.colValueLarge}>
+                {tempSensor?.value ?? '--'}
+                <Text style={styles.colUnit}> °C</Text>
+              </Text>
 
-            <View style={styles.miniStatsRow}>
-              <Text style={styles.miniStatText}>Cao {tempMax}°</Text>
-              <Text style={styles.miniStatDot}>•</Text>
-              <Text style={styles.miniStatText}>TB {tempAvg}°</Text>
-            </View>
-          </ScalePressable>
-
-          <View style={styles.colDivider} />
-
-          <ScalePressable
-            containerStyle={styles.colFlex}
-            style={[styles.sensorCol, activeChart === 'hum' && styles.sensorColActiveHum]}
-            onPress={() => setActiveChart('hum')}
-            scaleTo={0.97}
-          >
-            <View style={styles.colHeaderRow}>
-              <View style={[styles.iconCircle, { backgroundColor: '#E0F2FE' }]}>
-                <Ionicons name="water" size={17} color="#0284C7" />
+              <View style={styles.miniStatsRow}>
+                <Text style={styles.miniStatText}>Cao: {tempMax}°</Text>
+                <Text style={styles.miniStatDot}>•</Text>
+                <Text style={styles.miniStatText}>Thấp: {tempMin}°</Text>
+                <Text style={styles.miniStatDot}>•</Text>
+                <Text style={styles.miniStatText}>TB: {tempAvg}°</Text>
               </View>
-              <Text style={styles.colLabel}>Độ ẩm</Text>
-            </View>
+            </ScalePressable>
 
-            <Text style={[styles.colValueLarge, { color: '#0284C7' }]}>
-              {humSensor?.value ?? '--'}
-              <Text style={styles.colUnit}> %</Text>
-            </Text>
+            <View style={styles.colDivider} />
 
-            <View style={styles.miniStatsRow}>
-              <Text style={styles.miniStatText}>Cao {humMax}%</Text>
-              <Text style={styles.miniStatDot}>•</Text>
-              <Text style={styles.miniStatText}>TB {humAvg}%</Text>
-            </View>
-          </ScalePressable>
-        </View>
+            <ScalePressable
+              containerStyle={styles.colFlex}
+              style={[styles.sensorCol, activeChart === 'hum' && styles.sensorColActiveHum]}
+              onPress={() => setActiveChart('hum')}
+              scaleTo={0.98}
+            >
+              <View style={styles.colHeaderRow}>
+                <View style={[styles.iconCircle, { backgroundColor: '#E0F2FE' }]}>
+                  <Ionicons name="water" size={18} color="#0284C7" />
+                </View>
+                <Text style={styles.colLabel}>Độ ẩm</Text>
+              </View>
 
-        {/* Biểu đồ lịch sử 10 lần đo */}
-        <View style={styles.chartCard}>
-          <View style={styles.chartHeaderRow}>
-            <View>
-              <Text style={styles.chartTitle}>
-                {activeChart === 'temp' ? 'Biến Thiên Nhiệt Độ (°C)' : 'Biến Thiên Độ Ẩm (%)'}
+              <Text style={[styles.colValueLarge, { color: '#0284C7' }]}>
+                {humSensor?.value ?? '--'}
+                <Text style={styles.colUnit}> %</Text>
               </Text>
-              <Text style={styles.chartSub}>
-                Thấp nhất: {activeChart === 'temp' ? `${tempMin}°C` : `${humMin}%`} • Cao nhất:{' '}
-                {activeChart === 'temp' ? `${tempMax}°C` : `${humMax}%`}
-              </Text>
+
+              <View style={styles.miniStatsRow}>
+                <Text style={styles.miniStatText}>Cao: {humMax}%</Text>
+                <Text style={styles.miniStatDot}>•</Text>
+                <Text style={styles.miniStatText}>Thấp: {humMin}%</Text>
+                <Text style={styles.miniStatDot}>•</Text>
+                <Text style={styles.miniStatText}>TB: {humAvg}%</Text>
+              </View>
+            </ScalePressable>
+          </View>
+
+          {/* Biểu đồ lịch sử 10 lần đo */}
+          <View style={styles.chartCard}>
+            <View style={styles.chartHeaderRow}>
+              <View>
+                <Text style={styles.chartTitle}>
+                  {activeChart === 'temp' ? 'Biến Thiên Nhiệt Độ (°C)' : 'Biến Thiên Độ Ẩm (%)'}
+                </Text>
+                <Text style={styles.chartSub}>
+                  Lịch sử {history.length} lần đo gần nhất • Thấp: {activeChart === 'temp' ? `${tempMin}°C` : `${humMin}%`} • Cao: {activeChart === 'temp' ? `${tempMax}°C` : `${humMax}%`}
+                </Text>
+              </View>
+
+              <View style={styles.chartToggleGroup}>
+                <ScalePressable
+                  style={[styles.toggleBtn, activeChart === 'temp' && styles.toggleBtnActive]}
+                  onPress={() => setActiveChart('temp')}
+                  scaleTo={0.95}
+                >
+                  <Text style={[styles.toggleBtnText, activeChart === 'temp' && styles.toggleBtnTextActive]}>
+                    Nhiệt độ (°C)
+                  </Text>
+                </ScalePressable>
+                <ScalePressable
+                  style={[styles.toggleBtn, activeChart === 'hum' && styles.toggleBtnActive]}
+                  onPress={() => setActiveChart('hum')}
+                  scaleTo={0.95}
+                >
+                  <Text style={[styles.toggleBtnText, activeChart === 'hum' && styles.toggleBtnTextActive]}>
+                    Độ ẩm (%)
+                  </Text>
+                </ScalePressable>
+              </View>
             </View>
 
-            <View style={styles.chartToggleGroup}>
-              <ScalePressable
-                style={[styles.toggleBtn, activeChart === 'temp' && styles.toggleBtnActive]}
-                onPress={() => setActiveChart('temp')}
-                scaleTo={0.95}
-              >
-                <Text style={[styles.toggleBtnText, activeChart === 'temp' && styles.toggleBtnTextActive]}>
-                  °C
-                </Text>
-              </ScalePressable>
-              <ScalePressable
-                style={[styles.toggleBtn, activeChart === 'hum' && styles.toggleBtnActive]}
-                onPress={() => setActiveChart('hum')}
-                scaleTo={0.95}
-              >
-                <Text style={[styles.toggleBtnText, activeChart === 'hum' && styles.toggleBtnTextActive]}>
-                  %
-                </Text>
-              </ScalePressable>
+            <View style={styles.chartArea}>
+              {history.map((val, idx) => {
+                const heightPercent = Math.min(100, Math.max(18, ((val - chartMin) / chartRange) * 100));
+                const isLatest = idx === history.length - 1;
+                const barColor = activeChart === 'temp' ? '#E11D48' : '#0284C7';
+
+                return (
+                  <View key={idx} style={styles.barCol}>
+                    <Text style={[styles.barValText, isLatest && { color: barColor, fontWeight: '800' }]}>
+                      {val}
+                    </Text>
+                    <View style={[styles.barTrack, isWide && { width: 18 }]}>
+                      <View
+                        style={[
+                          styles.barFill,
+                          {
+                            height: `${heightPercent}%`,
+                            backgroundColor: isLatest ? barColor : '#CBD5E1',
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.barIdxText, isLatest && { color: barColor, fontWeight: '800' }]}>
+                      {isLatest ? 'Hiện tại' : `-${history.length - 1 - idx}`}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
           </View>
 
-          <View style={styles.chartArea}>
-            {history.map((val, idx) => {
-              const heightPercent = Math.min(100, Math.max(18, ((val - chartMin) / chartRange) * 100));
-              const isLatest = idx === history.length - 1;
-              const barColor = activeChart === 'temp' ? '#E11D48' : '#0284C7';
-
-              return (
-                <View key={idx} style={styles.barCol}>
-                  <Text style={[styles.barValText, isLatest && { color: barColor, fontWeight: '800' }]}>
-                    {val}
-                  </Text>
-                  <View style={styles.barTrack}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          height: `${heightPercent}%`,
-                          backgroundColor: isLatest ? barColor : '#CBD5E1',
-                        },
-                      ]}
-                    />
-                  </View>
-                  <Text style={[styles.barIdxText, isLatest && { color: barColor, fontWeight: '800' }]}>
-                    {isLatest ? 'Mới' : `-${history.length - 1 - idx}`}
+          {/* Tóm tắt an ninh cổng & RFID */}
+          <ScalePressable
+            style={styles.gateSummaryCard}
+            onPress={() => onNavigateTab && onNavigateTab('Gate')}
+            scaleTo={0.99}
+          >
+            <View style={styles.gateRow}>
+              <View style={styles.gateLeft}>
+                <View style={[styles.iconCircleBig, { backgroundColor: gateState.isOpen ? '#FEF3C7' : '#DCFCE7' }]}>
+                  <Ionicons
+                    name={gateState.isOpen ? 'lock-open' : 'lock-closed'}
+                    size={21}
+                    color={gateState.isOpen ? COLORS.warning : COLORS.success}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.gateTitle}>Trạng Thái Cổng Ra Vào</Text>
+                  <Text style={[styles.gateStatus, { color: gateState.isOpen ? COLORS.warning : COLORS.success }]}>
+                    {gateState.isOpen ? 'Đang mở' : 'Đang khóa an toàn'}
                   </Text>
                 </View>
-              );
-            })}
-          </View>
+              </View>
+
+              <View style={styles.rfidRight}>
+                <Text style={styles.rfidLabel}>Thẻ RFID gần nhất</Text>
+                <Text style={styles.rfidUid}>{rfidInfo?.lastUid || 'Chưa quét'}</Text>
+                <Text style={styles.rfidTime}>{rfidInfo?.lastScanTime || 'Sẵn sàng'}</Text>
+              </View>
+            </View>
+          </ScalePressable>
         </View>
-
-        {/* Tóm tắt an ninh cổng & RFID */}
-        <ScalePressable
-          style={styles.gateSummaryCard}
-          onPress={() => onNavigateTab && onNavigateTab('Gate')}
-          scaleTo={0.98}
-        >
-          <View style={styles.gateRow}>
-            <View style={styles.gateLeft}>
-              <View style={[styles.iconCircleBig, { backgroundColor: gateState.isOpen ? '#FEF3C7' : '#DCFCE7' }]}>
-                <Ionicons
-                  name={gateState.isOpen ? 'lock-open' : 'lock-closed'}
-                  size={20}
-                  color={gateState.isOpen ? COLORS.warning : COLORS.success}
-                />
-              </View>
-              <View>
-                <Text style={styles.gateTitle}>Cổng Ra Vào</Text>
-                <Text style={[styles.gateStatus, { color: gateState.isOpen ? COLORS.warning : COLORS.success }]}>
-                  {gateState.isOpen ? 'Đang mở' : 'Đang khóa an toàn'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.rfidRight}>
-              <Text style={styles.rfidLabel}>Thẻ RFID gần nhất</Text>
-              <Text style={styles.rfidUid}>{rfidInfo?.lastUid || 'Chưa quét'}</Text>
-              <Text style={styles.rfidTime}>{rfidInfo?.lastScanTime || 'Sẵn sàng'}</Text>
-            </View>
-          </View>
-        </ScalePressable>
       </ScrollView>
     </View>
   );
@@ -206,8 +218,18 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: SIZES.lg,
-    paddingTop: 12,
-    paddingBottom: 24,
+    paddingTop: 14,
+    paddingBottom: 28,
+  },
+  contentWide: {
+    paddingHorizontal: 28,
+    paddingTop: 20,
+    paddingBottom: 36,
+  },
+  pageInner: {
+    width: '100%',
+    maxWidth: SIZES.contentMaxWidth,
+    alignSelf: 'center',
   },
   twinCard: {
     flexDirection: 'row',
@@ -215,15 +237,15 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radiusLg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 8,
-    marginBottom: 12,
+    padding: 10,
+    marginBottom: 14,
     ...SHADOWS.small,
   },
   colFlex: {
     flex: 1,
   },
   sensorCol: {
-    padding: 10,
+    padding: 14,
     borderRadius: SIZES.radiusMd,
   },
   sensorColActiveTemp: {
@@ -235,53 +257,54 @@ const styles = StyleSheet.create({
   colDivider: {
     width: 1,
     backgroundColor: COLORS.borderLight,
-    marginVertical: 6,
-    marginHorizontal: 4,
+    marginVertical: 8,
+    marginHorizontal: 6,
   },
   colHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 8,
     marginBottom: 6,
   },
   iconCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconCircleBig: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   colLabel: {
-    fontSize: 12.5,
+    fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
   colValueLarge: {
-    fontSize: 24,
+    fontSize: 30,
     fontWeight: '800',
     color: COLORS.textPrimary,
     marginVertical: 2,
   },
   colUnit: {
-    fontSize: 13.5,
+    fontSize: 15,
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
   miniStatsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
+    gap: 5,
+    marginTop: 4,
+    flexWrap: 'wrap',
   },
   miniStatText: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     color: COLORS.textMuted,
     fontWeight: '600',
   },
@@ -292,26 +315,27 @@ const styles = StyleSheet.create({
   chartCard: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 15,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: 12,
+    marginBottom: 14,
     ...SHADOWS.small,
   },
   chartHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
-    gap: 8,
+    marginBottom: 18,
+    flexWrap: 'wrap',
+    gap: 10,
   },
   chartTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   chartSub: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.textMuted,
     marginTop: 2,
   },
@@ -324,7 +348,7 @@ const styles = StyleSheet.create({
   },
   toggleBtn: {
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 7,
   },
   toggleBtnActive: {
@@ -344,7 +368,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
-    height: 140,
+    height: 168,
     paddingTop: 10,
     paddingBottom: 4,
   },
@@ -355,33 +379,33 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   barValText: {
-    fontSize: 9.5,
+    fontSize: 10.5,
     color: COLORS.textSecondary,
-    marginBottom: 4,
+    marginBottom: 5,
     fontWeight: '600',
   },
   barTrack: {
-    width: 12,
-    height: 88,
+    width: 14,
+    height: 108,
     backgroundColor: '#F1F5F9',
-    borderRadius: 6,
+    borderRadius: 8,
     justifyContent: 'flex-end',
     overflow: 'hidden',
   },
   barFill: {
     width: '100%',
-    borderRadius: 6,
+    borderRadius: 8,
   },
   barIdxText: {
-    fontSize: 9.5,
+    fontSize: 10,
     color: COLORS.textMuted,
-    marginTop: 6,
+    marginTop: 7,
     fontWeight: '600',
   },
   gateSummaryCard: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 14,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
     ...SHADOWS.small,
@@ -395,15 +419,15 @@ const styles = StyleSheet.create({
   gateLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   gateTitle: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   gateStatus: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 2,
   },
@@ -411,17 +435,17 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   rfidLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
     color: COLORS.textSecondary,
   },
   rfidUid: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: '800',
     color: COLORS.primary,
     marginTop: 1,
   },
   rfidTime: {
-    fontSize: 10.5,
+    fontSize: 11,
     color: COLORS.textMuted,
     marginTop: 1,
   },

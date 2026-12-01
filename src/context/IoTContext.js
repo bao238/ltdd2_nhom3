@@ -562,14 +562,17 @@ export const IoTProvider = ({ children }) => {
     }
   }, [getFirebaseUrl, getTargetLanUrl]);
 
-  // Điều khiển BẬT / TẮT đèn LED D2 tức thì (Optimistic UI 0ms, không chặn click nhanh)
-  const toggleLight = useCallback(() => {
+  // Điều khiển BẬT / TẮT đèn LED D2 tức thì (Optimistic UI 0ms, hỗ trợ ép trạng thái cho Ngữ cảnh)
+  const toggleLight = useCallback((forceState = null) => {
     const now = Date.now();
+    const isExplicit = typeof forceState === 'boolean';
     // Chỉ chống double-fire trong cùng 90ms (tránh sự kiện chạm kép vô tình)
-    if (now - lastLightClickRef.current < 90) return;
+    if (!isExplicit && now - lastLightClickRef.current < 90) return;
     lastLightClickRef.current = now;
 
-    const nextState = !isLightOnRef.current;
+    const nextState = isExplicit ? forceState : !isLightOnRef.current;
+    if (isExplicit && nextState === isLightOnRef.current) return;
+
     isLightOnRef.current = nextState;
     pendingLightRef.current = { value: nextState, expiresAt: now + 2600 };
 

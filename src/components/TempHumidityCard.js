@@ -5,7 +5,7 @@ import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import ScalePressable from './ScalePressable';
 
 /**
- * Thẻ Hero hiển thị Nhiệt độ & Độ ẩm DHT11 theo phong cách Apple Home.
+ * Thẻ môi trường phòng khách (DHT11) thiết kế phẳng, tinh gọn, bỏ lồng khung dư thừa.
  */
 function TempHumidityCard({ tempSensor, humSensor, onPress }) {
   const tempVal = tempSensor ? tempSensor.value : 26.2;
@@ -15,16 +15,16 @@ function TempHumidityCard({ tempSensor, humSensor, onPress }) {
   const isDangerTemp = tempSensor && tempVal >= (tempSensor.dangerThreshold || 38);
 
   return (
-    <ScalePressable style={styles.card} onPress={onPress} scaleTo={0.985} disabled={!onPress}>
-      {/* Phần đầu thẻ */}
+    <ScalePressable style={styles.card} onPress={onPress} scaleTo={0.988} disabled={!onPress}>
+      {/* Đầu thẻ */}
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <View style={styles.iconCircle}>
-            <Ionicons name="home" size={16} color={COLORS.primary} />
+            <Ionicons name="thermometer" size={18} color={COLORS.temperature} />
           </View>
           <View>
-            <Text style={styles.widgetTitle}>Không Gian Phòng Khách</Text>
-            <Text style={styles.widgetSubtitle}>Cảm biến DHT11 • Theo thời gian thực</Text>
+            <Text style={styles.widgetTitle}>Môi Trường Phòng Khách</Text>
+            <Text style={styles.widgetSubtitle}>Cảm biến DHT11 • GPIO 4</Text>
           </View>
         </View>
 
@@ -34,17 +34,17 @@ function TempHumidityCard({ tempSensor, humSensor, onPress }) {
         </View>
       </View>
 
-      {/* Hai chỉ số môi trường song song */}
-      <View style={styles.metricsContainer}>
+      {/* Hai chỉ số lớn thoáng đãng */}
+      <View style={styles.metricsRow}>
         {/* Nhiệt độ */}
-        <View style={styles.metricColumn}>
+        <View style={styles.metricCol}>
           <View style={styles.metricLabelRow}>
-            <Ionicons name="thermometer" size={14} color="#E11D48" />
+            <Ionicons name="sunny" size={14} color="#E11D48" />
             <Text style={styles.metricLabel}>Nhiệt độ</Text>
           </View>
 
           <View style={styles.metricValueRow}>
-            <Text style={[styles.metricBigNumber, { color: isDangerTemp ? COLORS.danger : '#0F172A' }]}>
+            <Text style={[styles.metricBigNumber, { color: isDangerTemp ? COLORS.danger : COLORS.textPrimary }]}>
               {tempVal}
             </Text>
             <Text style={styles.metricUnit}>°C</Text>
@@ -72,14 +72,14 @@ function TempHumidityCard({ tempSensor, humSensor, onPress }) {
         <View style={styles.columnDivider} />
 
         {/* Độ ẩm */}
-        <View style={styles.metricColumn}>
+        <View style={styles.metricCol}>
           <View style={styles.metricLabelRow}>
             <Ionicons name="water" size={14} color="#0284C7" />
-            <Text style={styles.metricLabel}>Độ ẩm</Text>
+            <Text style={styles.metricLabel}>Độ ẩm không khí</Text>
           </View>
 
           <View style={styles.metricValueRow}>
-            <Text style={[styles.metricBigNumber, { color: '#0F172A' }]}>
+            <Text style={[styles.metricBigNumber, { color: COLORS.textPrimary }]}>
               {humVal}
             </Text>
             <Text style={styles.metricUnit}>%</Text>
@@ -105,17 +105,19 @@ function TempHumidityCard({ tempSensor, humSensor, onPress }) {
         </View>
       </View>
 
-      {/* Dải tiện nghi gọn ở đáy */}
-      <View style={styles.comfortNotice}>
-        <Ionicons name="sparkles" size={13} color="#059669" />
-        <Text style={styles.comfortNoticeText} numberOfLines={1}>
-          {tempVal > 32
-            ? 'Thời tiết nóng • Gợi ý bật làm mát'
-            : tempVal < 20
-            ? 'Thời tiết se lạnh • Nên giữ ấm'
-            : 'Môi trường phòng khách đang rất dễ chịu'}
-        </Text>
-        <Ionicons name="chevron-forward" size={14} color="#059669" />
+      {/* Dòng nhận xét gọn cuối thẻ */}
+      <View style={styles.comfortFooter}>
+        <View style={styles.comfortLeft}>
+          <Ionicons name="sparkles" size={14} color="#059669" />
+          <Text style={styles.comfortText} numberOfLines={1}>
+            {tempVal > 32
+              ? 'Thời tiết nóng • Gợi ý bật làm mát'
+              : tempVal < 20
+              ? 'Thời tiết se lạnh • Nên giữ ấm'
+              : 'Môi trường phòng khách đang rất dễ chịu'}
+          </Text>
+        </View>
+        <Text style={styles.comfortAction}>Xem biểu đồ →</Text>
       </View>
     </ScalePressable>
   );
@@ -127,17 +129,16 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.cardBg,
     borderRadius: SIZES.radiusLg,
-    padding: 15,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: 14,
     ...SHADOWS.small,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 16,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -145,20 +146,20 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   iconCircle: {
-    width: 34,
-    height: 34,
+    width: 38,
+    height: 38,
     borderRadius: 12,
-    backgroundColor: COLORS.primaryMuted,
+    backgroundColor: '#FFE4E6',
     alignItems: 'center',
     justifyContent: 'center',
   },
   widgetTitle: {
-    fontSize: 14.5,
+    fontSize: 15.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   widgetSubtitle: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.textSecondary,
     marginTop: 1,
     fontWeight: '500',
@@ -167,107 +168,113 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: SIZES.radiusFull,
-    gap: 4,
+    gap: 5,
     borderWidth: 1,
     borderColor: '#A7F3D0',
   },
   realtimeDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
     backgroundColor: COLORS.success,
   },
   realtimeText: {
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '800',
     color: COLORS.success,
     letterSpacing: 0.4,
   },
-  metricsContainer: {
+  metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.cardSubtle,
-    borderRadius: SIZES.radiusMd,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
+    paddingVertical: 6,
   },
-  metricColumn: {
+  metricCol: {
     flex: 1,
     alignItems: 'center',
   },
   columnDivider: {
     width: 1,
-    height: 62,
+    height: 76,
     backgroundColor: COLORS.border,
-    marginHorizontal: 6,
+    marginHorizontal: 10,
   },
   metricLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    marginBottom: 2,
+    gap: 5,
+    marginBottom: 4,
   },
   metricLabel: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
     color: COLORS.textSecondary,
   },
   metricValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    marginBottom: 7,
+    marginBottom: 10,
   },
   metricBigNumber: {
-    fontSize: 28,
+    fontSize: 34,
     fontWeight: '800',
-    letterSpacing: -0.6,
+    letterSpacing: -0.8,
   },
   metricUnit: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '700',
     color: COLORS.textSecondary,
     marginLeft: 2,
   },
   gaugeTrack: {
-    width: '82%',
-    height: 5,
+    width: '84%',
+    height: 6,
     borderRadius: 3,
     backgroundColor: '#FFE4E6',
     overflow: 'hidden',
-    marginBottom: 7,
+    marginBottom: 9,
   },
   gaugeFill: {
     height: '100%',
     borderRadius: 3,
   },
   statusTag: {
-    paddingHorizontal: 9,
-    paddingVertical: 2.5,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
     borderRadius: SIZES.radiusFull,
   },
   statusTagText: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '800',
   },
-  comfortNotice: {
+  comfortFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+    gap: 8,
+  },
+  comfortLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 10,
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    backgroundColor: '#ECFDF5',
-    borderRadius: SIZES.radiusSm,
+    flex: 1,
   },
-  comfortNoticeText: {
-    fontSize: 11,
+  comfortText: {
+    fontSize: 12,
     color: '#065F46',
     fontWeight: '700',
     flex: 1,
+  },
+  comfortAction: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: COLORS.primary,
   },
 });

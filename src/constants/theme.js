@@ -1,18 +1,18 @@
 // ====================================================================
-// HỆ THỐNG THIẾT KẾ MOBILE SMART HOME (MODERN LIGHT • APPLE HOME STYLE)
-// Tối ưu độ tương phản cao, bo góc mềm mại, đổ bóng tinh tế trên App & Web
+// HỆ THỐNG THIẾT KẾ SMART HOME HIỆN ĐẠI (ADAPTIVE WEB & MOBILE)
+// Tối ưu hiển thị full màn hình trên Web Desktop và App Di Động
 // ====================================================================
 
 export const COLORS = {
-  // Màu thương hiệu chính (Brand & Primary)
+  // Màu thương hiệu chính
   primary: '#2563EB',        // Xanh dương chủ đạo (Blue 600)
   primaryLight: '#3B82F6',   // Xanh sáng (Blue 500)
   primaryDark: '#1D4ED8',    // Xanh đậm (Blue 700)
-  primaryMuted: '#EFF6FF',   // Nền tag xanh nhạt (Blue 50)
+  primaryMuted: '#EFF6FF',   // Nền nhấn xanh nhạt (Blue 50)
   primaryBorder: '#BFDBFE',  // Viền xanh nhạt (Blue 200)
 
-  // Màu phụ trợ (Secondary & Accent)
-  secondary: '#0D9488',      // Xanh ngọc (Teal 600)
+  // Màu phụ trợ
+  secondary: '#0D9488',
   secondaryLight: '#14B8A6',
   secondaryMuted: '#F0FDFA',
   secondaryBorder: '#99F6E4',
@@ -21,53 +21,52 @@ export const COLORS = {
   accentMuted: '#EEF2FF',
   accentBorder: '#C7D2FE',
 
-  // Màu trạng thái ngữ nghĩa (Semantic Status)
-  success: '#059669',        // Xanh lá an toàn (Emerald 600)
+  // Màu trạng thái ngữ nghĩa
+  success: '#059669',
   successLight: '#10B981',
-  successMuted: '#ECFDF5',   // Nền xanh dịu (Emerald 50)
+  successMuted: '#ECFDF5',
   successBorder: '#A7F3D0',
 
-  warning: '#D97706',        // Cam vàng cảnh báo (Amber 600)
+  warning: '#D97706',
   warningLight: '#F59E0B',
-  warningMuted: '#FFFBEB',   // Nền cảnh báo nhạt (Amber 50)
+  warningMuted: '#FFFBEB',
   warningBorder: '#FDE68A',
 
-  danger: '#DC2626',         // Đỏ nguy hiểm (Red 600)
+  danger: '#DC2626',
   dangerLight: '#EF4444',
-  dangerMuted: '#FEF2F2',    // Nền đỏ nhạt (Red 50)
+  dangerMuted: '#FEF2F2',
   dangerBorder: '#FECACA',
 
-  info: '#0284C7',           // Xanh biển thông tin (Sky 600)
+  info: '#0284C7',
   infoLight: '#0EA5E9',
   infoMuted: '#F0F9FF',
   infoBorder: '#BAE6FD',
 
-  // Màu riêng cho từng loại thiết bị & cảm biến
+  // Màu riêng từng thiết bị & cảm biến
   water: '#0284C7',
   waterLight: '#E0F2FE',
-  sound: '#DB2777',          // Hồng tím âm thanh (Pink 600)
+  sound: '#DB2777',
   soundLight: '#FCE7F3',
-  temperature: '#E11D48',    // Đỏ hồng nhiệt độ (Rose 600)
+  temperature: '#E11D48',
   temperatureLight: '#FFE4E6',
-  humidity: '#0284C7',       // Xanh ẩm (Sky 600)
+  humidity: '#0284C7',
   humidityLight: '#E0F2FE',
-  gate: '#4F46E5',           // Cổng an ninh (Indigo 600)
+  gate: '#4F46E5',
   gateLight: '#EEF2FF',
-  lightBulb: '#CA8A04',      // Đèn chiếu sáng (Yellow 600)
+  lightBulb: '#CA8A04',
   lightBulbBg: '#FEF9C3',
-  flame: '#EA580C',          // Cảm biến lửa (Orange 600)
+  flame: '#EA580C',
   flameLight: '#FFEDD5',
-  motion: '#7C3AED',         // Chuyển động PIR (Violet 600)
+  motion: '#7C3AED',
   motionLight: '#EDE9FE',
 
-  // Hệ màu nền sáng tinh tế kiểu iOS / Apple Home
-  desktopBackdrop: '#E8EEF5', // Nền ngoài khung mobile khi xem trên trình duyệt PC
-  background: '#F3F6FA',      // Nền chính bên trong App di động
+  // Hệ màu nền sạch, thoáng, tương phản cao
+  background: '#F4F7FB',      // Nền xám xanh rất dịu
   cardBg: '#FFFFFF',          // Nền thẻ Card trắng tinh khiết
   cardBgHover: '#F8FAFC',
-  cardSubtle: '#F8FAFC',      // Nền khối con bên trong thẻ
+  cardSubtle: '#F8FAFC',
   surface: '#FFFFFF',
-  border: '#E5EAF2',          // Viền mảnh 1px tinh tế
+  border: '#E2E8F0',          // Viền thẻ 1px sắc nét
   borderLight: '#F1F5F9',
   borderFocus: '#93C5FD',
 
@@ -92,33 +91,32 @@ export const SIZES = {
   xxl: 24,
   xxxl: 32,
   radiusSm: 10,
-  radiusMd: 16,
-  radiusLg: 20,
-  radiusXl: 26,
+  radiusMd: 14,
+  radiusLg: 18,
+  radiusXl: 24,
   radiusFull: 9999,
-  mobileMaxWidth: 430, // Chiều rộng chuẩn của khung App di động trên Web Desktop
+  contentMaxWidth: 1180, // Chiều rộng tối đa nội dung trên Desktop Web full màn hình
 };
 
-// Hiệu ứng bóng đổ mượt mà chuẩn Mobile App
 export const SHADOWS = {
   small: {
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowRadius: 8,
     elevation: 2,
   },
   medium: {
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.07,
-    shadowRadius: 12,
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
     elevation: 4,
   },
   large: {
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.12,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.1,
     shadowRadius: 24,
     elevation: 8,
   },

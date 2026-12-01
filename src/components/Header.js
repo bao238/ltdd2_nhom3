@@ -1,16 +1,18 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
 /**
- * Header đồng nhất chuẩn Mobile Smart Home App cho mọi màn hình.
+ * Header tràn đều toàn màn hình trên Web & Mobile.
  */
 function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
-  const { isHardwareConnected, connectionSource, lastSyncLatencyMs, alerts } = useIoT();
+  const { width } = useWindowDimensions();
+  const isWide = Platform.OS === 'web' && width >= 820;
 
+  const { isHardwareConnected, connectionSource, lastSyncLatencyMs, alerts } = useIoT();
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;
 
   const badgeLabel = isHardwareConnected
@@ -21,8 +23,7 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
 
   return (
     <View style={styles.container}>
-      <View style={styles.innerContainer}>
-        {/* Cụm tiêu đề bên trái */}
+      <View style={[styles.innerContainer, isWide && styles.innerContainerWide]}>
         <View style={styles.titleColumn}>
           <View style={styles.brandRow}>
             <View style={styles.brandDot} />
@@ -30,12 +31,11 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
               {subtitle || 'NHÀ THÔNG MINH • NHÓM 3'}
             </Text>
           </View>
-          <Text style={styles.title} numberOfLines={1}>
+          <Text style={[styles.title, isWide && styles.titleWide]} numberOfLines={1}>
             {title || 'Trang Chủ'}
           </Text>
         </View>
 
-        {/* Cụm tiện ích bên phải */}
         <View style={styles.actionsCluster}>
           {rightSlot}
 
@@ -63,11 +63,7 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
           </View>
 
           {onOpenAlerts && (
-            <ScalePressable
-              style={styles.circleButton}
-              onPress={onOpenAlerts}
-              scaleTo={0.9}
-            >
+            <ScalePressable style={styles.circleButton} onPress={onOpenAlerts} scaleTo={0.9}>
               <Ionicons name="notifications-outline" size={18} color={COLORS.textPrimary} />
               {unreadAlerts > 0 && (
                 <View style={styles.alertDotBadge}>
@@ -80,11 +76,7 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
           )}
 
           {onOpenSettings && (
-            <ScalePressable
-              style={styles.circleButton}
-              onPress={onOpenSettings}
-              scaleTo={0.9}
-            >
+            <ScalePressable style={styles.circleButton} onPress={onOpenSettings} scaleTo={0.9}>
               <Ionicons name="settings-outline" size={17} color={COLORS.textPrimary} />
             </ScalePressable>
           )}
@@ -105,13 +97,20 @@ const styles = StyleSheet.create({
   },
   innerContainer: {
     width: '100%',
+    maxWidth: SIZES.contentMaxWidth,
+    alignSelf: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: SIZES.lg,
-    paddingTop: 10,
+    paddingTop: 12,
     paddingBottom: 12,
-    gap: 8,
+    gap: 10,
+  },
+  innerContainerWide: {
+    paddingHorizontal: 28,
+    paddingTop: 16,
+    paddingBottom: 16,
   },
   titleColumn: {
     flex: 1,
@@ -133,7 +132,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: COLORS.primary,
-    letterSpacing: 0.6,
+    letterSpacing: 0.7,
     textTransform: 'uppercase',
   },
   title: {
@@ -142,15 +141,18 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     letterSpacing: -0.4,
   },
+  titleWide: {
+    fontSize: 24,
+  },
   actionsCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   connectionBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: SIZES.radiusFull,
     borderWidth: 1,
@@ -170,13 +172,13 @@ const styles = StyleSheet.create({
     marginRight: 5,
   },
   connectionText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '800',
   },
   circleButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.cardSubtle,
     alignItems: 'center',
     justifyContent: 'center',
