@@ -79,10 +79,10 @@ export default function DashboardScreen({ onNavigateTab }) {
   const soundDb = soundSensor ? soundSensor.value : 48;
   const isSoundLoud = Boolean(soundSensor && soundDb >= (soundSensor.warningThreshold || 75));
 
-  // Trạng thái 3 đèn LED cảm biến riêng (GPIO 25, 33, 14) đồng bộ từ ESP32
+  // Trạng thái 3 đèn LED trên mạch (Lửa: GPIO 25, PIR: GPIO 33, Đèn tổng dùng chung Âm thanh: GPIO 14)
   const isLedFlameOn = Boolean(sensorLeds?.flame || isFire);
   const isLedPirOn = Boolean(sensorLeds?.pir || isMotionActive);
-  const isLedSoundOn = Boolean(sensorLeds?.sound);
+  const isLedSoundOn = Boolean(isLightOn);
 
   const ledIndicators = [
     {
@@ -109,14 +109,14 @@ export default function DashboardScreen({ onNavigateTab }) {
     },
     {
       key: 'led_sound',
-      label: 'LED Âm Thanh',
+      label: 'Đèn Nhà / Âm Thanh',
       pin: 'GPIO 14',
       isOn: isLedSoundOn,
-      stateText: isLedSoundOn ? 'Đang bật (Vỗ 1)' : 'Đang tắt (Vỗ 2)',
+      stateText: isLedSoundOn ? 'Đang bật (App / Vỗ 1)' : 'Đang tắt (App / Vỗ 2)',
       activeColor: '#059669',
       activeBg: '#ECFDF5',
       activeBorder: '#6EE7B7',
-      icon: 'volume-high',
+      icon: 'bulb',
     },
   ];
 
@@ -139,7 +139,7 @@ export default function DashboardScreen({ onNavigateTab }) {
       room: 'living',
       title: 'Đèn Nhà Tổng',
       statusText: isLightOn ? 'Đang bật' : 'Đang tắt',
-      subText: 'GPIO 2 • Điều khiển App/Web',
+      subText: 'GPIO 14 • Dùng chung đèn Vỗ tay',
       icon: isLightOn ? 'bulb' : 'bulb-outline',
       isInteractive: true,
       isOn: isLightOn,

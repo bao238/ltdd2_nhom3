@@ -241,30 +241,29 @@ export const IoTProvider = ({ children }) => {
 
     const now = Date.now();
 
-    // 1. Đồng bộ trạng thái đèn LED với cơ chế xác nhận thông minh
-    if (data.light !== undefined) {
-      const incomingLight = Boolean(data.light);
+    // 1. Đồng bộ trạng thái đèn Nhà tổng dùng chung với đèn Âm thanh (GPIO 14)
+    const incomingSharedLight = data.light !== undefined ? Boolean(data.light) : (data.led_sound !== undefined ? Boolean(data.led_sound) : undefined);
+    if (incomingSharedLight !== undefined) {
       const pending = pendingLightRef.current;
       if (pending && now < pending.expiresAt) {
-        // Nếu phần cứng đã phản hồi đúng trạng thái vừa bấm -> mở khóa ngay
-        if (incomingLight === pending.value) {
+        if (incomingSharedLight === pending.value) {
           pendingLightRef.current = null;
         }
       } else {
         pendingLightRef.current = null;
-        if (incomingLight !== isLightOnRef.current) {
-          isLightOnRef.current = incomingLight;
-          setIsLightOn(incomingLight);
+        if (incomingSharedLight !== isLightOnRef.current) {
+          isLightOnRef.current = incomingSharedLight;
+          setIsLightOn(incomingSharedLight);
         }
       }
     }
 
-    // 1b. Đồng bộ trạng thái 3 đèn LED cảm biến riêng (GPIO 25, 33, 14) từ ESP32
-    if (data.led_flame !== undefined || data.led_pir !== undefined || data.led_sound !== undefined) {
+    // 1b. Đồng bộ trạng thái 3 đèn LED (Lửa: GPIO 25, PIR: GPIO 33, Đèn tổng/Âm thanh: GPIO 14)
+    if (data.led_flame !== undefined || data.led_pir !== undefined || incomingSharedLight !== undefined) {
       setSensorLeds(prev => {
         const nextFlame = data.led_flame !== undefined ? Boolean(data.led_flame) : prev.flame;
         const nextPir = data.led_pir !== undefined ? Boolean(data.led_pir) : prev.pir;
-        const nextSound = data.led_sound !== undefined ? Boolean(data.led_sound) : prev.sound;
+        const nextSound = incomingSharedLight !== undefined ? isLightOnRef.current : prev.sound;
         if (nextFlame === prev.flame && nextPir === prev.pir && nextSound === prev.sound) {
           return prev;
         }
@@ -595,8 +594,9 @@ export const IoTProvider = ({ children }) => {
     isLightOnRef.current = nextState;
     pendingLightRef.current = { value: nextState, expiresAt: now + 2600 };
 
-    // Phản hồi giao diện ngay lập tức
+    // Phản hồi giao diện ngay lập tức (đồng bộ cả Đèn Nhà tổng & Đèn Âm thanh GPIO 14)
     setIsLightOn(nextState);
+    setSensorLeds(prev => ({ ...prev, sound: nextState }));
 
     // Gửi lệnh song song xuống thiết bị
     dispatchDeviceCommand('light', nextState, { light: nextState, on: nextState }, '/api/light');
@@ -860,15 +860,18 @@ export const IoTProvider = ({ children }) => {
         ...prev,
       ]);
     } else if (eventType === 'loud_sound') {
+      const nextSoundLight = !isLightOnRef.current;
       setSensors(prev =>
         prev.map(s => (s.type === SENSOR_TYPES.SOUND ? { ...s, value: 95, status: 'Tiếng ồn nguy hiểm!' } : s))
       );
-      setSensorLeds(prev => ({ ...prev, sound: !prev.sound }));
+      isLightOnRef.current = nextSoundLight;
+      setIsLightOn(nextSoundLight);
+      setSensorLeds(prev => ({ ...prev, sound: nextSoundLight }));
       setAlerts(prev => [
         {
           id: `alert_sound_${Date.now()}`,
           title: 'Phát hiện tiếng vỗ tay / âm thanh lớn',
-          message: 'Âm thanh đạt 95 dB vượt ngưỡng. Đã chuyển trạng thái LED Âm thanh riêng (GPIO 14)!',
+          message: `Âm thanh đạt 95 dB vượt ngưỡng. Đã ${nextSoundLight ? 'BẬT' : 'TẮT'} Đèn Nhà tổng / Âm thanh (GPIO 14)!`,
           type: 'warning',
           time: timeStr,
           date: 'Vừa xong',

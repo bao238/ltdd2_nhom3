@@ -40,10 +40,10 @@
 #define DHT_PIN 4     // Chân tín hiệu cảm biến nhiệt độ - độ ẩm DHT11
 #define DHT_TYPE DHT11
 
-#define LED_PIN 2           // Đèn LED tích hợp (Onboard LED) đại diện cho đèn nhà (App/Web)
+#define LED_PIN 2           // Đèn LED Onboard ESP32 (đồng bộ theo đèn nhà tổng GPIO 14)
 #define LED_LUA_PIN 25      // Đèn LED riêng cho cảm biến lửa (Khuyên dùng LED Đỏ - nháy khi báo cháy)
 #define LED_PIR_PIN 33      // Đèn LED riêng cho cảm biến chuyển động PIR (Khuyên dùng LED Vàng/Trắng)
-#define LED_AM_THANH_PIN 14 // Đèn LED riêng cho cảm biến âm thanh LM393 (Vỗ 1 cái BẬT, 2 cái TẮT)
+#define LED_AM_THANH_PIN 14 // Đèn Nhà tổng dùng chung với cảm biến âm thanh (Vỗ tay 1/2 cái & App/Web)
 #define IR_PIN 15           // Chân OUT của mắt thu hồng ngoại Remote IR
 #define BTN_BOOT 0    // Nút nhấn BOOT tích hợp trên bo mạch ESP32
 #define FLAME_PIN 32  // Chân tín hiệu cảm biến lửa (GPIO 32 - ADC1_CH4)
@@ -320,9 +320,12 @@ void dongCua(String nguon = "HE THONG") {
 }
 
 void datTrangThaiDen(bool batDen, String nguon = "APP") {
+  // Đèn Nhà tổng (App/Web) dùng chung bóng LED với đèn cảm biến âm thanh (GPIO 14) và đồng bộ LED Onboard (GPIO 2)
   trangThaiDen = batDen;
-  digitalWrite(LED_PIN, trangThaiDen ? HIGH : LOW);
-  Serial.printf("[DEN] Trang thai: %s | Nguon: %s\n", trangThaiDen ? "BAT" : "TAT", nguon.c_str());
+  trangThaiDenAmThanh = batDen;
+  digitalWrite(LED_AM_THANH_PIN, batDen ? HIGH : LOW);
+  digitalWrite(LED_PIN, batDen ? HIGH : LOW);
+  Serial.printf("[DEN NHA / AM THANH - GPIO 14] Trang thai: %s | Nguon: %s\n", trangThaiDen ? "BAT" : "TAT", nguon.c_str());
 
   if (nguon != "Firebase App") {
     canGuiCloudNgay = true;
@@ -631,26 +634,22 @@ void docCamBienAmThanh() {
     }
   }
 
-  // Xử lý VỖ TAY 1 CÁI (Single Clap) -> BẬT đèn âm thanh riêng (GPIO 14)
+  // Xử lý VỖ TAY 1 CÁI (Single Clap) -> BẬT đèn nhà tổng chung với đèn âm thanh (GPIO 14)
   if (soLanVoTay == 1 && (millis() - thoiGianVoTayDau > CUA_SO_VO_TAY)) {
     soLanVoTay = 0;
-    trangThaiDenAmThanh = true;
-    digitalWrite(LED_AM_THANH_PIN, HIGH);
-    canGuiCloudNgay = true;
+    datTrangThaiDen(true, "Vo tay 1 cai (Single Clap)");
     Serial.println("=============================================================");
-    Serial.println("  [VO TAY 1 CAI] >> PHAT HIEN SINGLE CLAP -> BAT DEN AM THANH (GPIO 14)!");
+    Serial.println("  [VO TAY 1 CAI] >> PHAT HIEN SINGLE CLAP -> BAT DEN NHA / AM THANH (GPIO 14)!");
     Serial.println("=============================================================\n");
     coiThanhCong();
   }
 
-  // Xử lý VỖ TAY 2 CÁI (Double Clap) -> TẮT đèn âm thanh riêng (GPIO 14)
+  // Xử lý VỖ TAY 2 CÁI (Double Clap) -> TẮT đèn nhà tổng chung với đèn âm thanh (GPIO 14)
   if (soLanVoTay == 2 && (millis() - mocVoTayHai > 400)) {
     soLanVoTay = 0;
-    trangThaiDenAmThanh = false;
-    digitalWrite(LED_AM_THANH_PIN, LOW);
-    canGuiCloudNgay = true;
+    datTrangThaiDen(false, "Vo tay 2 cai (Double Clap)");
     Serial.println("=============================================================");
-    Serial.println("  [VO TAY 2 CAI] >> PHAT HIEN DOUBLE CLAP -> TAT DEN AM THANH (GPIO 14)!");
+    Serial.println("  [VO TAY 2 CAI] >> PHAT HIEN DOUBLE CLAP -> TAT DEN NHA / AM THANH (GPIO 14)!");
     Serial.println("=============================================================\n");
     coiThanhCong();
   }
