@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   Modal,
-  TouchableOpacity,
   TextInput,
   ScrollView,
   KeyboardAvoidingView,
@@ -14,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import { SENSOR_PRESETS } from '../constants/initialSensors';
 import { useIoT } from '../context/IoTContext';
+import ScalePressable from './ScalePressable';
 
 export default function AddSensorModal({ visible, onClose }) {
   const { addSensor } = useIoT();
@@ -58,67 +58,51 @@ export default function AddSensorModal({ visible, onClose }) {
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent={true}
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}
       >
-        <View style={styles.sheetContainer}>
-          {/* Header */}
-          <View style={styles.sheetHeader}>
+        <View style={styles.sheet}>
+          <View style={styles.header}>
             <View>
-              <Text style={styles.sheetTitle}>Thêm Cảm Biến Mới</Text>
-              <Text style={styles.sheetSubtitle}>Mở rộng hệ thống giám sát IoT</Text>
+              <Text style={styles.title}>Thêm cảm biến mới</Text>
+              <Text style={styles.subtitle}>Mở rộng thiết bị cho ngôi nhà</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={24} color={COLORS.textSecondary} />
-            </TouchableOpacity>
+            <ScalePressable onPress={onClose} style={styles.closeBtn} scaleTo={0.9}>
+              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
+            </ScalePressable>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-            {/* Presets Selector */}
-            <Text style={styles.sectionLabel}>Chọn loại cảm biến thông dụng:</Text>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+            <Text style={styles.label}>Loại cảm biến</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsRow}>
               {SENSOR_PRESETS.map((preset, index) => {
                 const isSelected = selectedPreset.type === preset.type;
                 return (
-                  <TouchableOpacity
+                  <ScalePressable
                     key={index}
-                    style={[
-                      styles.presetChip,
-                      isSelected && { borderColor: preset.color, backgroundColor: `${preset.color}20` },
-                    ]}
+                    style={[styles.presetChip, isSelected && styles.presetChipActive]}
                     onPress={() => handleSelectPreset(preset)}
-                    activeOpacity={0.7}
+                    scaleTo={0.96}
                   >
                     <Ionicons
                       name={preset.icon}
-                      size={18}
-                      color={isSelected ? preset.color : COLORS.textSecondary}
+                      size={16}
+                      color={isSelected ? COLORS.white : COLORS.textSecondary}
                     />
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        isSelected && { color: preset.color, fontWeight: '700' },
-                      ]}
-                    >
+                    <Text style={[styles.presetText, isSelected && styles.presetTextActive]}>
                       {preset.name.split(' (')[0]}
                     </Text>
-                  </TouchableOpacity>
+                  </ScalePressable>
                 );
               })}
             </ScrollView>
 
-            {/* Form Fields */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Tên cảm biến hiển thị</Text>
+            <View style={styles.group}>
+              <Text style={styles.label}>Tên hiển thị</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.input}
                 value={name}
                 onChangeText={setName}
                 placeholder="VD: Cảm biến Khí Gas MQ-2"
@@ -126,33 +110,33 @@ export default function AddSensorModal({ visible, onClose }) {
               />
             </View>
 
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Vị trí lắp đặt</Text>
+            <View style={styles.group}>
+              <Text style={styles.label}>Vị trí lắp đặt</Text>
               <TextInput
-                style={styles.textInput}
+                style={styles.input}
                 value={location}
                 onChangeText={setLocation}
-                placeholder="VD: Nhà bếp, Sân sau, Phòng ngủ"
+                placeholder="VD: Nhà bếp, Phòng ngủ"
                 placeholderTextColor={COLORS.textMuted}
               />
             </View>
 
-            <View style={styles.rowTwoCols}>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Đơn vị đo</Text>
+            <View style={styles.rowTwo}>
+              <View style={[styles.group, { flex: 1 }]}>
+                <Text style={styles.label}>Đơn vị</Text>
                 <TextInput
-                  style={styles.textInput}
+                  style={styles.input}
                   value={unit}
                   onChangeText={setUnit}
-                  placeholder="ppm, lux, %, °C"
+                  placeholder="ppm, lux, %"
                   placeholderTextColor={COLORS.textMuted}
                 />
               </View>
 
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Dải đo (Max)</Text>
+              <View style={[styles.group, { flex: 1 }]}>
+                <Text style={styles.label}>Giá trị tối đa</Text>
                 <TextInput
-                  style={styles.textInput}
+                  style={styles.input}
                   value={max}
                   onChangeText={setMax}
                   keyboardType="numeric"
@@ -162,11 +146,11 @@ export default function AddSensorModal({ visible, onClose }) {
               </View>
             </View>
 
-            <View style={styles.rowTwoCols}>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Ngưỡng cảnh báo</Text>
+            <View style={styles.rowTwo}>
+              <View style={[styles.group, { flex: 1 }]}>
+                <Text style={styles.label}>Ngưỡng cảnh báo</Text>
                 <TextInput
-                  style={[styles.textInput, { borderColor: 'rgba(245, 158, 11, 0.5)' }]}
+                  style={styles.input}
                   value={warningThreshold}
                   onChangeText={setWarningThreshold}
                   keyboardType="numeric"
@@ -175,10 +159,10 @@ export default function AddSensorModal({ visible, onClose }) {
                 />
               </View>
 
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.inputLabel}>Ngưỡng nguy hiểm</Text>
+              <View style={[styles.group, { flex: 1 }]}>
+                <Text style={styles.label}>Ngưỡng nguy hiểm</Text>
                 <TextInput
-                  style={[styles.textInput, { borderColor: 'rgba(239, 68, 68, 0.5)' }]}
+                  style={styles.input}
                   value={dangerThreshold}
                   onChangeText={setDangerThreshold}
                   keyboardType="numeric"
@@ -187,25 +171,26 @@ export default function AddSensorModal({ visible, onClose }) {
                 />
               </View>
             </View>
-
-            <View style={styles.hintBox}>
-              <Ionicons name="information-circle-outline" size={18} color={COLORS.info} />
-              <Text style={styles.hintText}>
-                {selectedPreset.description || 'Cảm biến sau khi thêm sẽ lập tức bắt đầu hoạt động và ghi nhật ký cảnh báo tự động.'}
-              </Text>
-            </View>
           </ScrollView>
 
-          {/* Action Buttons */}
-          <View style={styles.footerActions}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={onClose} activeOpacity={0.7}>
-              <Text style={styles.cancelBtnText}>Hủy bỏ</Text>
-            </TouchableOpacity>
+          <View style={styles.footer}>
+            <ScalePressable
+              containerStyle={{ flex: 1 }}
+              style={styles.cancelBtn}
+              onPress={onClose}
+              scaleTo={0.97}
+            >
+              <Text style={styles.cancelText}>Hủy</Text>
+            </ScalePressable>
 
-            <TouchableOpacity style={styles.submitBtn} onPress={handleSave} activeOpacity={0.8}>
-              <Ionicons name="checkmark" size={20} color={COLORS.white} />
-              <Text style={styles.submitBtnText}>Thêm vào hệ thống</Text>
-            </TouchableOpacity>
+            <ScalePressable
+              containerStyle={{ flex: 2 }}
+              style={styles.submitBtn}
+              onPress={handleSave}
+              scaleTo={0.97}
+            >
+              <Text style={styles.submitText}>Thêm thiết bị</Text>
+            </ScalePressable>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -216,59 +201,55 @@ export default function AddSensorModal({ visible, onClose }) {
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)', // Nền làm mờ trong suốt nhẹ nhàng thay cho nền tối mịt
+    backgroundColor: COLORS.overlay,
     justifyContent: 'flex-end',
   },
-  sheetContainer: {
+  sheet: {
     width: '100%',
     maxWidth: SIZES.mobileMaxWidth,
     alignSelf: 'center',
-    backgroundColor: COLORS.cardBg, // Nền trắng sáng tinh tế
+    backgroundColor: COLORS.cardBg,
     borderTopLeftRadius: SIZES.radiusXl,
     borderTopRightRadius: SIZES.radiusXl,
-    paddingTop: SIZES.lg,
-    paddingHorizontal: SIZES.lg,
-    paddingBottom: Platform.OS === 'ios' ? 34 : SIZES.lg,
-    maxHeight: '90%',
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 18,
+    maxHeight: '88%',
     ...SHADOWS.large,
   },
-  sheetHeader: {
+  header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SIZES.md,
-    paddingBottom: SIZES.sm,
+    paddingBottom: 14,
+    marginBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomColor: COLORS.borderLight,
   },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.textPrimary, // Chữ tiêu đề tương phản cao
+  title: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
   },
-  sheetSubtitle: {
-    fontSize: 13,
+  subtitle: {
+    fontSize: 12.5,
     color: COLORS.textSecondary,
     marginTop: 2,
   },
   closeBtn: {
-    padding: 6,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.cardSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  scrollContent: {
-    paddingBottom: 20,
-  },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 8,
-    letterSpacing: 0.2, // Loại bỏ wide letter spacing và all-caps
+  scroll: {
+    paddingBottom: 12,
   },
   presetsRow: {
-    flexDirection: 'row',
-    marginBottom: SIZES.lg,
+    marginTop: 6,
+    marginBottom: 14,
   },
   presetChip: {
     flexDirection: 'row',
@@ -277,91 +258,69 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: SIZES.radiusFull,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    backgroundColor: COLORS.cardSubtle,
     marginRight: 8,
   },
-  presetChipText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
+  presetChipActive: {
+    backgroundColor: COLORS.primary,
   },
-  inputGroup: {
-    marginBottom: SIZES.md,
-  },
-  inputLabel: {
-    fontSize: 13,
+  presetText: {
+    fontSize: 12.5,
     fontWeight: '600',
     color: COLORS.textSecondary,
-    marginBottom: 6,
   },
-  textInput: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: SIZES.radiusMd,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: COLORS.textPrimary,
-    borderWidth: 1,
-    borderColor: '#CBD5E1', // Viền slate-300 rõ nét dễ nhìn
+  presetTextActive: {
+    color: COLORS.white,
   },
-  rowTwoCols: {
-    flexDirection: 'row',
-    gap: 12,
+  group: {
+    marginBottom: 12,
   },
-  hintBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    backgroundColor: '#F0F9FF', // Nền xanh pastel thông tin
-    borderRadius: SIZES.radiusMd,
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
-    marginTop: 6,
-  },
-  hintText: {
+  label: {
     fontSize: 12,
-    color: '#0369A1', // Màu chữ xanh biển sâu dễ đọc đạt chuẩn WCAG
-    flex: 1,
-    lineHeight: 18,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+    marginBottom: 5,
   },
-  footerActions: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingTop: SIZES.md,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: SIZES.radiusMd,
-    backgroundColor: '#F1F5F9',
+  input: {
+    backgroundColor: COLORS.cardSubtle,
     borderWidth: 1,
     borderColor: COLORS.border,
+    borderRadius: SIZES.radiusSm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
   },
-  cancelBtnText: {
-    fontSize: 14,
+  rowTwo: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  footer: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+  },
+  cancelBtn: {
+    paddingVertical: 12,
+    borderRadius: SIZES.radiusMd,
+    backgroundColor: COLORS.cardSubtle,
+    alignItems: 'center',
+  },
+  cancelText: {
+    fontSize: 13.5,
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
   submitBtn: {
-    flex: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
     paddingVertical: 12,
     borderRadius: SIZES.radiusMd,
     backgroundColor: COLORS.primary,
-    ...SHADOWS.small,
+    alignItems: 'center',
   },
-  submitBtnText: {
-    fontSize: 14,
+  submitText: {
+    fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.white,
   },

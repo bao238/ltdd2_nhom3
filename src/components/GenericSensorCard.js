@@ -6,7 +6,7 @@ import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
 /**
- * Thẻ cảm biến mở rộng gọn gàng theo chuẩn Mobile Smart Home App.
+ * Thẻ cảm biến mở rộng theo phong cách tối giản đồng bộ với Trang chủ.
  */
 function GenericSensorCard({ sensor }) {
   const { removeSensor } = useIoT();
@@ -34,14 +34,14 @@ function GenericSensorCard({ sensor }) {
   };
 
   return (
-    <View style={[styles.card, isWarning && (isDanger ? styles.cardDanger : styles.cardWarning)]}>
+    <View style={[styles.card, isDanger && styles.cardDanger, !isDanger && isWarning && styles.cardWarning]}>
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <View style={[styles.iconBox, { backgroundColor: `${sensor.color || COLORS.primary}1F` }]}>
+          <View style={styles.iconBox}>
             <Ionicons
               name={sensor.icon || 'hardware-chip-outline'}
-              size={19}
-              color={sensor.color || COLORS.primary}
+              size={18}
+              color={isDanger ? COLORS.danger : isWarning ? COLORS.warning : COLORS.textPrimary}
             />
           </View>
           <View style={{ flex: 1 }}>
@@ -55,21 +55,14 @@ function GenericSensorCard({ sensor }) {
         </View>
 
         <View style={styles.rightActions}>
-          <View
+          <Text
             style={[
-              styles.statusPill,
-              isDanger ? styles.pillDanger : isWarning ? styles.pillWarning : styles.pillNormal,
+              styles.statusText,
+              isDanger ? { color: COLORS.danger } : isWarning ? { color: COLORS.warning } : { color: COLORS.success },
             ]}
           >
-            <Text
-              style={[
-                styles.statusText,
-                isDanger ? styles.textDanger : isWarning ? styles.textWarning : styles.textNormal,
-              ]}
-            >
-              {sensor.status || (isDanger ? 'NGUY HIỂM' : isWarning ? 'CẢNH BÁO' : 'AN TOÀN')}
-            </Text>
-          </View>
+            {sensor.status || (isDanger ? 'Nguy hiểm' : isWarning ? 'Cảnh báo' : 'An toàn')}
+          </Text>
 
           {sensor.isCustom && (
             <ScalePressable onPress={confirmDelete} style={styles.deleteBtn} scaleTo={0.88}>
@@ -86,7 +79,7 @@ function GenericSensorCard({ sensor }) {
             <Text style={styles.unitText}> {sensor.unit}</Text>
           </Text>
           <Text style={styles.rangeText}>
-            Ngưỡng: {sensor.warningThreshold} / {sensor.dangerThreshold} {sensor.unit}
+            Ngưỡng {sensor.warningThreshold}/{sensor.dangerThreshold}
           </Text>
         </View>
 
@@ -99,8 +92,8 @@ function GenericSensorCard({ sensor }) {
                 backgroundColor: isDanger
                   ? COLORS.danger
                   : isWarning
-                  ? COLORS.warning
-                  : sensor.color || COLORS.primary,
+                  ? COLORS.warningLight
+                  : COLORS.primary,
               },
             ]}
           />
@@ -115,8 +108,8 @@ export default React.memo(GenericSensorCard);
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusMd,
-    padding: 13,
+    borderRadius: SIZES.radiusLg,
+    padding: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
     marginBottom: 10,
@@ -124,79 +117,57 @@ const styles = StyleSheet.create({
   },
   cardWarning: {
     borderColor: COLORS.warningBorder,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: COLORS.warningMuted,
   },
   cardDanger: {
     borderColor: COLORS.dangerBorder,
-    backgroundColor: '#FEF2F2',
+    backgroundColor: COLORS.dangerMuted,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
     gap: 8,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 10,
     flex: 1,
   },
   iconBox: {
     width: 36,
     height: 36,
     borderRadius: 12,
+    backgroundColor: COLORS.cardSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cardTitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
   locationText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.textSecondary,
     marginTop: 1,
   },
   rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: SIZES.radiusFull,
-  },
-  pillNormal: {
-    backgroundColor: COLORS.successMuted,
-  },
-  pillWarning: {
-    backgroundColor: COLORS.warningMuted,
-  },
-  pillDanger: {
-    backgroundColor: COLORS.dangerMuted,
+    gap: 8,
   },
   statusText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  textNormal: {
-    color: COLORS.success,
-  },
-  textWarning: {
-    color: COLORS.warning,
-  },
-  textDanger: {
-    color: COLORS.danger,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   deleteBtn: {
     padding: 4,
   },
   body: {
-    gap: 7,
+    gap: 8,
   },
   valueRow: {
     flexDirection: 'row',
@@ -204,28 +175,27 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
   },
   valueLarge: {
-    fontSize: 20,
-    fontWeight: '800',
+    fontSize: 21,
+    fontWeight: '700',
     color: COLORS.textPrimary,
   },
   unitText: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: '500',
     color: COLORS.textSecondary,
   },
   rangeText: {
-    fontSize: 10.5,
+    fontSize: 11,
     color: COLORS.textMuted,
-    fontWeight: '600',
   },
   progressTrack: {
-    height: 6,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 3,
+    height: 4,
+    backgroundColor: COLORS.cardSubtle,
+    borderRadius: 2,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    borderRadius: 3,
+    borderRadius: 2,
   },
 });

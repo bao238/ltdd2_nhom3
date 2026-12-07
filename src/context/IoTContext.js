@@ -8,40 +8,44 @@ const IoTContext = createContext(null);
 const DEFAULT_FIREBASE_URL = 'https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app';
 const DEFAULT_LAN_URL = 'http://192.168.1.6';
 
+// Ánh xạ khóa 3 đèn LED trong App sang khóa JSON đồng bộ với ESP32 và Firebase
+const LED_KEYS = ['sound', 'pir', 'flame'];
+
 export const IoTProvider = ({ children }) => {
   // Danh sách các cảm biến phần cứng thực tế và cảm biến mở rộng
   const [sensors, setSensors] = useState(INITIAL_SENSORS);
   // Trạng thái kiểm soát cổng ra vào (Servo SG90 & RFID RC522)
   const [gateState, setGateState] = useState(INITIAL_GATE_STATE);
-  // Trạng thái giàn phơi quần áo thông minh (giữ tương thích state)
+  // Trạng thái giàn phơi quần áo thông minh (giữ tương thích state cũ)
   const [isClothesOut, setIsClothesOut] = useState(false);
   // Danh sách nhật ký cảnh báo và thông báo hệ thống
   const [alerts, setAlerts] = useState([
     {
       id: 'alert_initial',
-      title: 'Hệ thống khởi động',
-      message: 'Các cảm biến phần cứng ESP32 đã sẵn sàng thu thập dữ liệu.',
+      title: 'Hệ thống sẵn sàng',
+      message: 'Các thiết bị chiếu sáng, cổng ra vào và cảm biến nhà thông minh đã sẵn sàng.',
       type: 'info',
       time: '08:00',
       date: 'Hôm nay',
     },
   ]);
-  // Chế độ mô phỏng khi không có phần cứng
+  // Chế độ mô phỏng khi chưa kết nối mạch thật
   const [isSimulating, setIsSimulating] = useState(false);
   // Trạng thái kết nối với phần cứng ESP32
   const [isHardwareConnected, setIsHardwareConnected] = useState(false);
-  // Nguồn kết nối đang hoạt động (Wi-Fi LAN hoặc Firebase Cloud Live)
+  // Nguồn kết nối đang hoạt động (Wi-Fi LAN hoặc Cloud Live)
   const [connectionSource, setConnectionSource] = useState('Chờ thiết bị');
-  // Độ trễ đồng bộ gần nhất (ms) để theo dõi tốc độ phản hồi
+  // Độ trễ đồng bộ gần nhất (ms)
   const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState(null);
-  // Trạng thái bật/tắt của đèn LED chiếu sáng tổng (GPIO 2 - điều khiển App/Web)
-  const [isLightOn, setIsLightOn] = useState(false);
-  // Trạng thái 3 đèn LED cảm biến riêng trên ESP32 (Lửa: GPIO 25, PIR: GPIO 33, Âm thanh: GPIO 14)
+  // Trạng thái độc lập của 3 đèn LED: sound (GPIO 14/2), pir (GPIO 33), flame (GPIO 25)
   const [sensorLeds, setSensorLeds] = useState({
-    flame: false,
-    pir: false,
     sound: false,
+    pir: false,
+    flame: false,
   });
+  // Giữ biến isLightOn đồng bộ với Đèn 1 (sound/light) để tương thích các màn hình khác
+  const isLightOn = sensorLeds.sound;
+
   // Thông tin quẹt thẻ RFID RC522 gần nhất
   const [rfidInfo, setRfidInfo] = useState({
     lastUid: '',
@@ -59,29 +63,33 @@ export const IoTProvider = ({ children }) => {
     firebaseUrl: DEFAULT_FIREBASE_URL,
   });
 
-  // Các ref giữ giá trị mới nhất để thao tác click luôn phản hồi tức thì và không bị closure cũ
+  // Các ref giữ giá trị mới nhất để thao tác chạm phản hồi tức thì, không bị closure cũ
   const autoCloseTimerRef = useRef(null);
   const lastAlertTimes = useRef({});
-  const isLightOnRef = useRef(isLightOn);
+  const sensorLedsRef = useRef(sensorLeds);
   const gateStateRef = useRef(gateState);
   const detectedEsp32IpRef = useRef(detectedEsp32Ip);
   const networkConfigRef = useRef(networkConfig);
 
-  // Chống double-tap vật lý cực ngắn (90ms) để click liên tiếp không bị nuốt lệnh
-  const lastLightClickRef = useRef(0);
+  // Chống chạm đúp vô tình trong 90ms riêng cho từng công tắc đèn và cổng
+  const lastLedClickRef = useRef({ sound: 0, pir: 0, flame: 0, all: 0 });
   const lastGateClickRef = useRef(0);
 
-  // Khóa đồng bộ thông minh: Chỉ giữ trạng thái kỳ vọng trong 2.6 giây hoặc tự mở khóa ngay khi thiết bị xác nhận khớp
-  const pendingLightRef = useRef(null); // { value: boolean, expiresAt: number }
-  const pendingGateRef = useRef(null);  // { value: boolean, expiresAt: number }
+  // Khóa đồng bộ thông minh theo từng thiết bị (2.6s hoặc tự mở khóa ngay khi phần cứng khớp)
+  const pendingLedsRef = useRef({
+    sound: null, // { value: boolean, expiresAt: number }
+    pir: null,
+    flame: null,
+  });
+  const pendingGateRef = useRef(null);
 
-  // Bộ đệm lưu telemetry mới nhất phục vụ ghép mảnh dữ liệu từ Firebase SSE (EventSource)
+  // Bộ đệm telemetry mới nhất phục vụ ghép mảnh dữ liệu từ Firebase SSE (EventSource)
   const latestTelemetryRef = useRef({});
 
   // Cập nhật ref đồng bộ với state hiện tại
   useEffect(() => {
-    isLightOnRef.current = isLightOn;
-  }, [isLightOn]);
+    sensorLedsRef.current = sensorLeds;
+  }, [sensorLeds]);
 
   useEffect(() => {
     gateStateRef.current = gateState;
@@ -95,7 +103,7 @@ export const IoTProvider = ({ children }) => {
     networkConfigRef.current = networkConfig;
   }, [networkConfig]);
 
-  // Chuẩn hóa địa chỉ LAN ESP32 (loại bỏ cổng :5000 cũ nếu có)
+  // Chuẩn hóa địa chỉ LAN ESP32 (loại bỏ cổng :5000 cũ nếu còn)
   const getTargetLanUrl = useCallback(() => {
     const rawUrl = detectedEsp32IpRef.current || networkConfigRef.current.hardwareServerUrl || DEFAULT_LAN_URL;
     return rawUrl.replace(':5000', '').replace(/\/+$/, '');
@@ -106,7 +114,7 @@ export const IoTProvider = ({ children }) => {
     return (networkConfigRef.current.firebaseUrl || DEFAULT_FIREBASE_URL).replace(/\/+$/, '');
   }, []);
 
-  // Hàm tạo cảnh báo không trùng lặp (giãn cách 20 giây cho cùng 1 cảm biến)
+  // Tạo cảnh báo chống trùng lặp (giãn cách 20 giây cho cùng 1 cảm biến)
   const checkAndPushAlert = useCallback((sensor, severity) => {
     const now = Date.now();
     const lastTime = lastAlertTimes.current[sensor.id] || 0;
@@ -117,7 +125,7 @@ export const IoTProvider = ({ children }) => {
     const newAlert = {
       id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       title: `Cảnh báo: ${sensor.name}`,
-      message: `Chỉ số đạt mức ${sensor.value} ${sensor.unit} (${sensor.status})! Vượt mức nguy hiểm ${sensor.dangerThreshold} ${sensor.unit}.`,
+      message: `Chỉ số đạt mức ${sensor.value} ${sensor.unit} (${sensor.status}), vượt ngưỡng ${sensor.dangerThreshold} ${sensor.unit}.`,
       type: severity,
       time: timeStr,
       date: 'Vừa xong',
@@ -126,7 +134,7 @@ export const IoTProvider = ({ children }) => {
     setAlerts(prev => [newAlert, ...prev.slice(0, 49)]);
   }, []);
 
-  // Tải trạng thái đã lưu trữ từ bộ nhớ máy khi mở ứng dụng
+  // Khôi phục dữ liệu đã lưu từ bộ nhớ máy khi mở ứng dụng
   useEffect(() => {
     async function loadData() {
       const savedSensors = await StorageService.getSensors();
@@ -158,7 +166,7 @@ export const IoTProvider = ({ children }) => {
         if (savedGate.logs && Array.isArray(savedGate.logs)) {
           savedGate.logs = savedGate.logs.map(log => ({
             ...log,
-            method: typeof log.method === 'string' ? log.method : 'Điều khiển qua App / Web',
+            method: typeof log.method === 'string' ? log.method : 'Điều khiển qua App',
           }));
         }
         setGateState(savedGate);
@@ -171,10 +179,18 @@ export const IoTProvider = ({ children }) => {
 
       const savedSettings = await StorageService.getSettings();
       if (savedSettings) {
-        if (!savedSettings.hardwareServerUrl || savedSettings.hardwareServerUrl.includes('192.168.1.100') || savedSettings.hardwareServerUrl.includes(':5000')) {
+        if (
+          !savedSettings.hardwareServerUrl ||
+          savedSettings.hardwareServerUrl.includes('192.168.1.100') ||
+          savedSettings.hardwareServerUrl.includes(':5000')
+        ) {
           savedSettings.hardwareServerUrl = DEFAULT_LAN_URL;
         }
-        if (!savedSettings.firebaseUrl || savedSettings.firebaseUrl.includes('smart-iot-group3') || !savedSettings.firebaseUrl.includes('ltdd-945a5')) {
+        if (
+          !savedSettings.firebaseUrl ||
+          savedSettings.firebaseUrl.includes('smart-iot-group3') ||
+          !savedSettings.firebaseUrl.includes('ltdd-945a5')
+        ) {
           savedSettings.firebaseUrl = DEFAULT_FIREBASE_URL;
         }
         savedSettings.useFirebase = true;
@@ -184,7 +200,7 @@ export const IoTProvider = ({ children }) => {
     loadData();
   }, []);
 
-  // Lưu trạng thái cảm biến vào bộ nhớ (Debounce 2000ms để tránh ghi đĩa liên tục gây lag)
+  // Lưu cảm biến với debounce 2s để tối ưu hiệu năng
   useEffect(() => {
     const timer = setTimeout(() => {
       StorageService.saveSensors(sensors);
@@ -192,7 +208,7 @@ export const IoTProvider = ({ children }) => {
     return () => clearTimeout(timer);
   }, [sensors]);
 
-  // Lưu trạng thái cổng vào bộ nhớ (Debounce 1000ms)
+  // Lưu trạng thái cổng với debounce 1s
   useEffect(() => {
     const timer = setTimeout(() => {
       StorageService.saveGateState(gateState);
@@ -200,7 +216,7 @@ export const IoTProvider = ({ children }) => {
     return () => clearTimeout(timer);
   }, [gateState]);
 
-  // Lưu lịch sử thông báo vào bộ nhớ (Debounce 1500ms)
+  // Lưu danh sách thông báo với debounce 1.5s
   useEffect(() => {
     const timer = setTimeout(() => {
       StorageService.saveAlerts(alerts);
@@ -208,7 +224,7 @@ export const IoTProvider = ({ children }) => {
     return () => clearTimeout(timer);
   }, [alerts]);
 
-  // Vòng lặp mô phỏng sinh dữ liệu khi bật chế độ Simulation
+  // Vòng lặp sinh dữ liệu mô phỏng khi bật Chế độ Mô phỏng
   useEffect(() => {
     if (!isSimulating) return;
 
@@ -227,7 +243,7 @@ export const IoTProvider = ({ children }) => {
     return () => clearInterval(interval);
   }, [isSimulating, checkAndPushAlert]);
 
-  // Hàm áp dụng dữ liệu telemetry nhận từ ESP32 LAN hoặc Firebase Cloud (có chống giật và chỉ render khi thay đổi)
+  // Áp dụng telemetry từ ESP32 LAN hoặc Firebase Cloud kèm khóa chống giật riêng cho từng LED
   const applyIncomingTelemetry = useCallback((data, activeSource, latencyMs = null) => {
     if (!data || typeof data !== 'object') return;
 
@@ -241,43 +257,63 @@ export const IoTProvider = ({ children }) => {
 
     const now = Date.now();
 
-    // 1. Đồng bộ trạng thái đèn Nhà tổng dùng chung với đèn Âm thanh (GPIO 14)
-    const incomingSharedLight = data.light !== undefined ? Boolean(data.light) : (data.led_sound !== undefined ? Boolean(data.led_sound) : undefined);
-    if (incomingSharedLight !== undefined) {
-      const pending = pendingLightRef.current;
-      if (pending && now < pending.expiresAt) {
-        if (incomingSharedLight === pending.value) {
-          pendingLightRef.current = null;
+    // 1. Đồng bộ trạng thái độc lập 3 đèn LED (sound/light, pir, flame) với khóa chống giật riêng
+    const incomingSound =
+      data.led_sound !== undefined
+        ? Boolean(data.led_sound)
+        : data.light !== undefined
+        ? Boolean(data.light)
+        : undefined;
+    const incomingPir = data.led_pir !== undefined ? Boolean(data.led_pir) : undefined;
+    const incomingFlame = data.led_flame !== undefined ? Boolean(data.led_flame) : undefined;
+
+    if (incomingSound !== undefined || incomingPir !== undefined || incomingFlame !== undefined) {
+      const incomingMap = {
+        sound: incomingSound,
+        pir: incomingPir,
+        flame: incomingFlame,
+      };
+
+      const currentLeds = sensorLedsRef.current;
+      let nextLeds = currentLeds;
+      let ledChanged = false;
+
+      LED_KEYS.forEach(key => {
+        const incomingVal = incomingMap[key];
+        if (incomingVal === undefined) return;
+
+        const pending = pendingLedsRef.current[key];
+        if (pending && now < pending.expiresAt) {
+          // Nếu phần cứng đã phản hồi đúng trạng thái mong muốn thì giải phóng khóa ngay
+          if (incomingVal === pending.value) {
+            pendingLedsRef.current[key] = null;
+          }
+          return;
         }
-      } else {
-        pendingLightRef.current = null;
-        if (incomingSharedLight !== isLightOnRef.current) {
-          isLightOnRef.current = incomingSharedLight;
-          setIsLightOn(incomingSharedLight);
+
+        pendingLedsRef.current[key] = null;
+        if (incomingVal !== currentLeds[key]) {
+          if (!ledChanged) {
+            nextLeds = { ...currentLeds };
+            ledChanged = true;
+          }
+          nextLeds[key] = incomingVal;
         }
+      });
+
+      if (ledChanged) {
+        sensorLedsRef.current = nextLeds;
+        setSensorLeds(nextLeds);
       }
     }
 
-    // 1b. Đồng bộ trạng thái 3 đèn LED (Lửa: GPIO 25, PIR: GPIO 33, Đèn tổng/Âm thanh: GPIO 14)
-    if (data.led_flame !== undefined || data.led_pir !== undefined || incomingSharedLight !== undefined) {
-      setSensorLeds(prev => {
-        const nextFlame = data.led_flame !== undefined ? Boolean(data.led_flame) : prev.flame;
-        const nextPir = data.led_pir !== undefined ? Boolean(data.led_pir) : prev.pir;
-        const nextSound = incomingSharedLight !== undefined ? isLightOnRef.current : prev.sound;
-        if (nextFlame === prev.flame && nextPir === prev.pir && nextSound === prev.sound) {
-          return prev;
-        }
-        return { flame: nextFlame, pir: nextPir, sound: nextSound };
-      });
-    }
-
-    // 2. Đồng bộ trạng thái giàn phơi nếu có
+    // 2. Đồng bộ trạng thái giàn phơi (giữ tương thích)
     if (data.roof !== undefined) {
       const nextRoof = Boolean(data.roof);
       setIsClothesOut(prev => (prev === nextRoof ? prev : nextRoof));
     }
 
-    // 3. Tự động lưu địa chỉ IP của ESP32
+    // 3. Tự động lưu IP nội bộ của ESP32 để gọi LAN trực tiếp
     if (data.ip && typeof data.ip === 'string' && data.ip.trim().length > 0) {
       const cleanIp = data.ip.trim();
       const formattedIp = cleanIp.startsWith('http') ? cleanIp : `http://${cleanIp}`;
@@ -292,11 +328,18 @@ export const IoTProvider = ({ children }) => {
       const cleanUid = String(data.rfid).toUpperCase().trim();
       setRfidInfo(prev => {
         if (prev.lastUid !== cleanUid) {
-          const isValid = cleanUid === '620F0307' || cleanUid === '239A6C06' || cleanUid === (data.master || '').toUpperCase();
+          const isValid =
+            cleanUid === '620F0307' ||
+            cleanUid === '239A6C06' ||
+            cleanUid === (data.master || '').toUpperCase();
           return {
             lastUid: cleanUid,
             masterUid: data.master || '620F0307',
-            lastScanTime: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            lastScanTime: new Date().toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
             isValid,
           };
         }
@@ -304,7 +347,7 @@ export const IoTProvider = ({ children }) => {
       });
     }
 
-    // 5. Cập nhật giá trị cảm biến với thuật toán Diffing (chỉ tạo mảng mới khi có thay đổi)
+    // 5. Cập nhật chỉ số các cảm biến bằng Diffing (chỉ re-render khi có thay đổi thực tế)
     setSensors(prevSensors => {
       let baseSensors = prevSensors.filter(
         s => s.id !== 'sensor_rain' && s.id !== 'sensor_water' && s.type !== SENSOR_TYPES.WATER
@@ -335,15 +378,21 @@ export const IoTProvider = ({ children }) => {
         } else if (s.type === SENSOR_TYPES.HUMIDITY && data.hum !== undefined) {
           val = Number(data.hum);
           status = val >= s.dangerThreshold ? 'Quá ẩm' : val >= s.warningThreshold ? 'Khá ẩm' : 'Thoải mái';
-        } else if ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') && (data.flame !== undefined || data.flame_val !== undefined)) {
-          val = Number(data.flame_val !== undefined ? data.flame_val : (data.flame ? 2500 : 0));
+        } else if (
+          (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') &&
+          (data.flame !== undefined || data.flame_val !== undefined)
+        ) {
+          val = Number(data.flame_val !== undefined ? data.flame_val : data.flame ? 2500 : 0);
           const isFire = Boolean(data.flame);
           status = isFire ? 'Phát hiện LỬA!' : 'An toàn';
         } else if ((s.type === SENSOR_TYPES.MOTION || s.id === 'sensor_motion') && data.motion !== undefined) {
           const isMotion = Boolean(data.motion);
           val = isMotion ? 1 : 0;
-          status = isMotion ? 'Phát hiện chuyển động!' : 'Bình thường';
-        } else if ((s.type === SENSOR_TYPES.SOUND || s.id === 'sensor_sound') && (data.sound !== undefined || data.sound_val !== undefined)) {
+          status = isMotion ? 'Có chuyển động' : 'Yên tĩnh';
+        } else if (
+          (s.type === SENSOR_TYPES.SOUND || s.id === 'sensor_sound') &&
+          (data.sound !== undefined || data.sound_val !== undefined)
+        ) {
           const isSound = Boolean(data.sound);
           let soundDb = Number(data.sound_val);
           if (isNaN(soundDb) || soundDb <= 0) {
@@ -352,7 +401,7 @@ export const IoTProvider = ({ children }) => {
             soundDb = Math.round(45 + Math.min(53, Math.max(0, (soundDb - 1500) / 25)));
           }
           val = soundDb;
-          status = (isSound || val >= 75) ? 'Phát hiện tiếng ồn!' : 'Yên tĩnh';
+          status = isSound || val >= 75 ? 'Ồn ào' : 'Yên tĩnh';
         }
 
         if (val !== s.value || status !== s.status) {
@@ -367,7 +416,10 @@ export const IoTProvider = ({ children }) => {
             history: updatedHistory,
           };
 
-          if (val >= s.dangerThreshold || (Boolean(data.flame) && (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'))) {
+          if (
+            val >= s.dangerThreshold ||
+            (Boolean(data.flame) && (s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'))
+          ) {
             checkAndPushAlert(updatedSensor, 'danger');
           }
 
@@ -396,7 +448,7 @@ export const IoTProvider = ({ children }) => {
     }
   }, [checkAndPushAlert]);
 
-  // KÊNH ĐỒNG BỘ THỜI GIAN THỰC (SSE EventSource trên Web + LAN Direct + Fallback Polling trên Native)
+  // Kênh đồng bộ thời gian thực (Firebase SSE EventSource + LAN Direct + Fallback Polling)
   useEffect(() => {
     if (isSimulating) {
       setIsHardwareConnected(false);
@@ -411,7 +463,7 @@ export const IoTProvider = ({ children }) => {
     let eventSource = null;
     let sseConnected = false;
 
-    // 1. Kết nối Firebase Realtime SSE (EventSource) để nhận đẩy dữ liệu tức thì <150ms trên Web
+    // 1. Luồng SSE đẩy dữ liệu tức thì (<150ms) trên Web
     if (supportsSSE) {
       try {
         eventSource = new EventSource(`${fbUrl}/smart_home/telemetry.json`);
@@ -423,7 +475,7 @@ export const IoTProvider = ({ children }) => {
             const { path, data } = parsed;
             if (path === '/') {
               if (rawEvent.type === 'put') {
-                latestTelemetryRef.current = (data && typeof data === 'object') ? { ...data } : {};
+                latestTelemetryRef.current = data && typeof data === 'object' ? { ...data } : {};
               } else if (rawEvent.type === 'patch' && data && typeof data === 'object') {
                 latestTelemetryRef.current = { ...latestTelemetryRef.current, ...data };
               }
@@ -433,7 +485,15 @@ export const IoTProvider = ({ children }) => {
             }
 
             const snapshot = latestTelemetryRef.current;
-            if (snapshot && (snapshot.temp !== undefined || snapshot.gate !== undefined || snapshot.light !== undefined || snapshot.rfid !== undefined)) {
+            if (
+              snapshot &&
+              (snapshot.temp !== undefined ||
+                snapshot.gate !== undefined ||
+                snapshot.light !== undefined ||
+                snapshot.led_pir !== undefined ||
+                snapshot.led_flame !== undefined ||
+                snapshot.rfid !== undefined)
+            ) {
               sseConnected = true;
               applyIncomingTelemetry(snapshot, 'Cloud Live');
             }
@@ -448,7 +508,7 @@ export const IoTProvider = ({ children }) => {
       } catch (e) {}
     }
 
-    // 2. Vòng lặp LAN Direct (khi ở HTTP/Expo Go) và Fallback Polling (khi không có SSE)
+    // 2. Vòng lặp LAN Direct (HTTP/Expo Go) & Fallback Polling
     let isFetching = false;
     const fetchOnce = async () => {
       if (isFetching) return;
@@ -459,7 +519,6 @@ export const IoTProvider = ({ children }) => {
         let activeSource = '';
         let latencyMs = null;
 
-        // Ưu tiên LAN HTTP trực tiếp tới ESP32 nếu không phải trang HTTPS Web
         const lanUrl = getTargetLanUrl();
         if (!isHttpsWeb && lanUrl) {
           try {
@@ -476,7 +535,6 @@ export const IoTProvider = ({ children }) => {
           } catch (err) {}
         }
 
-        // Nếu LAN không kết nối được và SSE chưa nhận luồng (hoặc đang chạy trên Expo Go), đọc Firebase GET
         if (!data && !sseConnected && fbUrl) {
           try {
             const start = Date.now();
@@ -486,9 +544,13 @@ export const IoTProvider = ({ children }) => {
             clearTimeout(timeoutId);
             if (response.ok) {
               const fbData = await response.json();
-              if (fbData && typeof fbData === 'object' && (fbData.temp !== undefined || fbData.gate !== undefined || fbData.rfid !== undefined)) {
+              if (
+                fbData &&
+                typeof fbData === 'object' &&
+                (fbData.temp !== undefined || fbData.gate !== undefined || fbData.rfid !== undefined)
+              ) {
                 data = fbData;
-                activeSource = 'Firebase Cloud';
+                activeSource = 'Cloud Live';
                 latencyMs = Date.now() - start;
               }
             }
@@ -503,7 +565,7 @@ export const IoTProvider = ({ children }) => {
                 const candidate = rootData?.telemetry || rootData;
                 if (candidate && (candidate.temp !== undefined || candidate.gate !== undefined)) {
                   data = candidate;
-                  activeSource = 'Firebase Cloud';
+                  activeSource = 'Cloud Live';
                   latencyMs = Date.now() - start;
                 }
               }
@@ -522,7 +584,6 @@ export const IoTProvider = ({ children }) => {
       }
     };
 
-    // Chạy ngay lần đầu để không phải chờ chu kỳ đầu tiên
     fetchOnce();
     const intervalMs = isHttpsWeb && supportsSSE ? 5000 : 850;
     const interval = setInterval(fetchOnce, intervalMs);
@@ -533,218 +594,294 @@ export const IoTProvider = ({ children }) => {
         eventSource.close();
       }
     };
-  }, [isSimulating, networkConfig.hardwareServerUrl, networkConfig.firebaseUrl, networkConfig.useFirebase, getTargetLanUrl, getFirebaseUrl, applyIncomingTelemetry]);
+  }, [
+    isSimulating,
+    networkConfig.hardwareServerUrl,
+    networkConfig.firebaseUrl,
+    networkConfig.useFirebase,
+    getTargetLanUrl,
+    getFirebaseUrl,
+    applyIncomingTelemetry,
+  ]);
 
-  // Gửi lệnh điều khiển song song tới LAN ESP32 & Firebase Cloud (0ms blocking trên UI)
-  const dispatchDeviceCommand = useCallback((deviceKey, nextBool, extraLanPayload = {}, lanEndpoint = '/api/light') => {
-    const fbUrl = getFirebaseUrl();
-    const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
-    const cmdTimestamp = Date.now();
+  // Gửi lệnh điều khiển song song lên Firebase Cloud & mạng LAN ESP32 (không chặn UI)
+  const dispatchPatchCommand = useCallback(
+    (firebasePatch, lanPayload = {}, lanEndpoint = '/api/light') => {
+      const fbUrl = getFirebaseUrl();
+      const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+      const cmdTimestamp = Date.now();
 
-    // 1. Gửi song song lệnh + cập nhật telemetry lên Firebase Cloud
-    if (fbUrl) {
-      Promise.allSettled([
-        fetch(`${fbUrl}/smart_home/commands.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ [deviceKey]: nextBool, cmdAt: cmdTimestamp }),
-        }),
-        fetch(`${fbUrl}/smart_home/telemetry.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ [deviceKey]: nextBool }),
-        }),
-      ]).catch(() => {});
-    }
+      // 1. Cập nhật song song nhánh commands và telemetry trên Firebase Cloud
+      if (fbUrl && !isSimulating) {
+        Promise.allSettled([
+          fetch(`${fbUrl}/smart_home/commands.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...firebasePatch, cmdAt: cmdTimestamp }),
+          }),
+          fetch(`${fbUrl}/smart_home/telemetry.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(firebasePatch),
+          }),
+        ]).catch(() => {});
+      }
 
-    // 2. Gửi song song trực tiếp qua mạng LAN tới ESP32 (nếu không bị chặn mixed-content HTTPS)
-    if (!isHttps) {
-      try {
-        const lanUrl = getTargetLanUrl();
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 500);
-        fetch(`${lanUrl}${lanEndpoint}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(extraLanPayload),
-          signal: controller.signal,
-        })
-          .then(res => {
-            clearTimeout(timeoutId);
-            if (res.ok) {
-              setLastSyncLatencyMs(Date.now() - cmdTimestamp);
-            }
+      // 2. Gửi song song trực tiếp qua mạng LAN tới ESP32 (nếu chạy HTTP / Expo Go)
+      if (!isHttps && !isSimulating) {
+        try {
+          const lanUrl = getTargetLanUrl();
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 550);
+          fetch(`${lanUrl}${lanEndpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(lanPayload),
+            signal: controller.signal,
           })
-          .catch(() => clearTimeout(timeoutId));
-      } catch (e) {}
-    }
-  }, [getFirebaseUrl, getTargetLanUrl]);
+            .then(res => {
+              clearTimeout(timeoutId);
+              if (res.ok) {
+                setLastSyncLatencyMs(Date.now() - cmdTimestamp);
+              }
+            })
+            .catch(() => clearTimeout(timeoutId));
+        } catch (e) {}
+      }
+    },
+    [getFirebaseUrl, getTargetLanUrl, isSimulating]
+  );
 
-  // Điều khiển BẬT / TẮT đèn LED D2 tức thì (Optimistic UI 0ms, hỗ trợ ép trạng thái cho Ngữ cảnh)
-  const toggleLight = useCallback((forceState = null) => {
-    const now = Date.now();
-    const isExplicit = typeof forceState === 'boolean';
-    // Chỉ chống double-fire trong cùng 90ms (tránh sự kiện chạm kép vô tình)
-    if (!isExplicit && now - lastLightClickRef.current < 90) return;
-    lastLightClickRef.current = now;
+  // Điều khiển bật/tắt độc lập 1 trong 3 đèn LED ('sound' | 'pir' | 'flame') với phản hồi tức thì 0ms
+  const toggleLed = useCallback(
+    (ledKey, forceState = null) => {
+      if (!LED_KEYS.includes(ledKey)) return;
 
-    const nextState = isExplicit ? forceState : !isLightOnRef.current;
-    if (isExplicit && nextState === isLightOnRef.current) return;
+      const now = Date.now();
+      const isExplicit = typeof forceState === 'boolean';
+      if (!isExplicit && now - (lastLedClickRef.current[ledKey] || 0) < 90) return;
+      lastLedClickRef.current[ledKey] = now;
 
-    isLightOnRef.current = nextState;
-    pendingLightRef.current = { value: nextState, expiresAt: now + 2600 };
+      const currentLeds = sensorLedsRef.current;
+      const nextState = isExplicit ? forceState : !currentLeds[ledKey];
+      if (isExplicit && nextState === currentLeds[ledKey]) return;
 
-    // Phản hồi giao diện ngay lập tức (đồng bộ cả Đèn Nhà tổng & Đèn Âm thanh GPIO 14)
-    setIsLightOn(nextState);
-    setSensorLeds(prev => ({ ...prev, sound: nextState }));
+      // Đặt khóa đồng bộ 2.6 giây cho riêng bóng đèn vừa bấm
+      pendingLedsRef.current[ledKey] = { value: nextState, expiresAt: now + 2600 };
 
-    // Gửi lệnh song song xuống thiết bị
-    dispatchDeviceCommand('light', nextState, { light: nextState, on: nextState }, '/api/light');
-  }, [dispatchDeviceCommand]);
+      // Cập nhật giao diện tức thì (Optimistic UI)
+      const nextLeds = { ...currentLeds, [ledKey]: nextState };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
+
+      // Tạo gói tin chuẩn cho từng đèn
+      if (ledKey === 'sound') {
+        dispatchPatchCommand(
+          { light: nextState, led_sound: nextState },
+          { led: 'sound', light: nextState, led_sound: nextState, on: nextState },
+          '/api/light'
+        );
+      } else if (ledKey === 'pir') {
+        dispatchPatchCommand(
+          { led_pir: nextState },
+          { led: 'pir', led_pir: nextState, on: nextState },
+          '/api/light'
+        );
+      } else if (ledKey === 'flame') {
+        dispatchPatchCommand(
+          { led_flame: nextState },
+          { led: 'flame', led_flame: nextState, on: nextState },
+          '/api/light'
+        );
+      }
+    },
+    [dispatchPatchCommand]
+  );
+
+  // Điều khiển bật hoặc tắt đồng loạt cả 3 đèn LED chỉ với 1 lần chạm
+  const setAllLeds = useCallback(
+    (nextState) => {
+      const now = Date.now();
+      if (now - (lastLedClickRef.current.all || 0) < 100) return;
+      lastLedClickRef.current.all = now;
+
+      const target = Boolean(nextState);
+      LED_KEYS.forEach(key => {
+        pendingLedsRef.current[key] = { value: target, expiresAt: now + 2600 };
+      });
+
+      const nextLeds = { sound: target, pir: target, flame: target };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
+
+      dispatchPatchCommand(
+        { light: target, led_sound: target, led_pir: target, led_flame: target },
+        { led: 'all', on: target, light: target, led_sound: target, led_pir: target, led_flame: target },
+        '/api/light'
+      );
+    },
+    [dispatchPatchCommand]
+  );
+
+  // Giữ tương thích hàm toggleLight cũ (trỏ thẳng vào Đèn 1 - sound/light)
+  const toggleLight = useCallback(
+    (forceState = null) => {
+      toggleLed('sound', forceState);
+    },
+    [toggleLed]
+  );
 
   // Hàm điều khiển Giàn phơi quần áo (giữ tương thích API cũ)
-  const toggleClothesRack = useCallback(async (customAction) => {
-    try {
-      const nextState = customAction !== undefined ? Boolean(customAction) : !isClothesOut;
-      setIsClothesOut(nextState);
+  const toggleClothesRack = useCallback(
+    async (customAction) => {
+      try {
+        const nextState = customAction !== undefined ? Boolean(customAction) : !isClothesOut;
+        setIsClothesOut(nextState);
 
-      const fbUrl = getFirebaseUrl();
-      await Promise.allSettled([
-        fetch(`${fbUrl}/smart_home/commands.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roof: nextState }),
-        }),
-        fetch(`${fbUrl}/smart_home/telemetry.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roof: nextState }),
-        }),
-      ]);
+        const fbUrl = getFirebaseUrl();
+        await Promise.allSettled([
+          fetch(`${fbUrl}/smart_home/commands.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roof: nextState }),
+          }),
+          fetch(`${fbUrl}/smart_home/telemetry.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roof: nextState }),
+          }),
+        ]);
 
-      const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-      const actionName = nextState ? 'Phơi quần áo ra ngoài' : 'Thu quần áo vào nhà';
-      setAlerts(prev => [
-        {
-          id: `alert_roof_${Date.now()}`,
-          title: 'Giàn phơi quần áo',
-          message: `Đã thực hiện: ${actionName} thành công.`,
-          type: 'info',
-          time: timeStr,
-          date: 'Vừa xong',
-        },
-        ...prev.slice(0, 49),
-      ]);
+        const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+        const actionName = nextState ? 'Phơi quần áo ra ngoài' : 'Thu quần áo vào nhà';
+        setAlerts(prev => [
+          {
+            id: `alert_roof_${Date.now()}`,
+            title: 'Giàn phơi quần áo',
+            message: `Đã thực hiện: ${actionName} thành công.`,
+            type: 'info',
+            time: timeStr,
+            date: 'Vừa xong',
+          },
+          ...prev.slice(0, 49),
+        ]);
 
-      return { success: true, roof: nextState };
-    } catch (error) {
-      return { success: false, error: error.message };
-    }
-  }, [isClothesOut, getFirebaseUrl]);
-
-  // Điều khiển ĐÓNG / MỞ CỔNG tức thì (Optimistic UI 0ms, không chặn click nhanh)
-  const toggleGate = useCallback((method = 'Điều khiển qua App', forceState = null) => {
-    const now = Date.now();
-    if (now - lastGateClickRef.current < 90) return;
-    lastGateClickRef.current = now;
-
-    const safeMethod = typeof method === 'string' && method.trim().length > 0
-      ? method
-      : 'Điều khiển qua App';
-
-    const currentGate = gateStateRef.current;
-    const willBeOpen = forceState !== null ? Boolean(forceState) : !currentGate.isOpen;
-    const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-    pendingGateRef.current = { value: willBeOpen, expiresAt: now + 2600 };
-
-    const newLog = {
-      id: `log_${now}_${Math.random().toString(36).slice(2, 5)}`,
-      action: willBeOpen ? 'Mở cổng' : 'Đóng cổng',
-      method: safeMethod,
-      time: nowStr,
-      date: 'Hôm nay',
-      status: 'success',
-    };
-
-    const nextGateState = {
-      ...currentGate,
-      isOpen: willBeOpen,
-      lastActionTime: nowStr,
-      logs: [newLog, ...(currentGate.logs || []).slice(0, 49)],
-    };
-    gateStateRef.current = nextGateState;
-    setGateState(nextGateState);
-
-    // Gửi lệnh song song xuống thiết bị
-    dispatchDeviceCommand(
-      'gate',
-      willBeOpen,
-      { open: willBeOpen, action: willBeOpen ? 'OPEN' : 'CLOSE', method: safeMethod },
-      '/api/gate'
-    );
-
-    // Xử lý tự động đóng cổng nếu chế độ Auto-Close đang bật
-    if (autoCloseTimerRef.current) {
-      clearTimeout(autoCloseTimerRef.current);
-      autoCloseTimerRef.current = null;
-    }
-
-    if (willBeOpen && currentGate.mode === 'Auto-Close' && currentGate.autoCloseDelaySec > 0) {
-      const delaySec = currentGate.autoCloseDelaySec;
-      autoCloseTimerRef.current = setTimeout(() => {
-        const closeNow = Date.now();
-        const closeTimeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        pendingGateRef.current = { value: false, expiresAt: closeNow + 2600 };
-
-        dispatchDeviceCommand(
-          'gate',
-          false,
-          { open: false, action: 'CLOSE', method: `Tự động đóng (${delaySec}s)` },
-          '/api/gate'
-        );
-
-        setGateState(current => {
-          const closed = {
-            ...current,
-            isOpen: false,
-            lastActionTime: closeTimeStr,
-            logs: [
-              {
-                id: `log_${closeNow}`,
-                action: 'Đóng cổng',
-                method: `Tự động đóng (${delaySec}s)`,
-                time: closeTimeStr,
-                date: 'Hôm nay',
-                status: 'success',
-              },
-              ...(current.logs || []).slice(0, 49),
-            ],
-          };
-          gateStateRef.current = closed;
-          return closed;
-        });
-      }, delaySec * 1000);
-    }
-
-    // Thêm thông báo lịch sử cổng (chống spam trong 2.5 giây)
-    setAlerts(prev => {
-      const lastGateAlert = prev.find(a => a.id.startsWith('alert_gate_'));
-      if (lastGateAlert) {
-        const tsPart = Number(lastGateAlert.id.split('_')[2] || 0);
-        if (Math.abs(now - tsPart) < 2500) return prev;
+        return { success: true, roof: nextState };
+      } catch (error) {
+        return { success: false, error: error.message };
       }
-      const newAlert = {
-        id: `alert_gate_${now}`,
-        title: willBeOpen ? 'Cổng đã mở' : 'Cổng đã khóa an toàn',
-        message: `Cổng ra vào được ${willBeOpen ? 'mở' : 'đóng'} bởi: ${safeMethod}`,
-        type: 'info',
+    },
+    [isClothesOut, getFirebaseUrl]
+  );
+
+  // Điều khiển ĐÓNG / MỞ CỔNG tức thì (Optimistic UI 0ms)
+  const toggleGate = useCallback(
+    (method = 'Điều khiển qua App', forceState = null) => {
+      const now = Date.now();
+      if (now - lastGateClickRef.current < 90) return;
+      lastGateClickRef.current = now;
+
+      const safeMethod =
+        typeof method === 'string' && method.trim().length > 0 ? method : 'Điều khiển qua App';
+
+      const currentGate = gateStateRef.current;
+      const willBeOpen = forceState !== null ? Boolean(forceState) : !currentGate.isOpen;
+      const nowStr = new Date().toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      pendingGateRef.current = { value: willBeOpen, expiresAt: now + 2600 };
+
+      const newLog = {
+        id: `log_${now}_${Math.random().toString(36).slice(2, 5)}`,
+        action: willBeOpen ? 'Mở cổng' : 'Đóng cổng',
+        method: safeMethod,
         time: nowStr,
-        date: 'Vừa xong',
+        date: 'Hôm nay',
+        status: 'success',
       };
-      return [newAlert, ...prev.slice(0, 49)];
-    });
-  }, [dispatchDeviceCommand]);
+
+      const nextGateState = {
+        ...currentGate,
+        isOpen: willBeOpen,
+        lastActionTime: nowStr,
+        logs: [newLog, ...(currentGate.logs || []).slice(0, 49)],
+      };
+      gateStateRef.current = nextGateState;
+      setGateState(nextGateState);
+
+      dispatchPatchCommand(
+        { gate: willBeOpen },
+        { open: willBeOpen, action: willBeOpen ? 'OPEN' : 'CLOSE', method: safeMethod },
+        '/api/gate'
+      );
+
+      if (autoCloseTimerRef.current) {
+        clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+
+      if (willBeOpen && currentGate.mode === 'Auto-Close' && currentGate.autoCloseDelaySec > 0) {
+        const delaySec = currentGate.autoCloseDelaySec;
+        autoCloseTimerRef.current = setTimeout(() => {
+          const closeNow = Date.now();
+          const closeTimeStr = new Date().toLocaleTimeString('vi-VN', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          pendingGateRef.current = { value: false, expiresAt: closeNow + 2600 };
+
+          dispatchPatchCommand(
+            { gate: false },
+            { open: false, action: 'CLOSE', method: `Tự động đóng (${delaySec}s)` },
+            '/api/gate'
+          );
+
+          setGateState(current => {
+            const closed = {
+              ...current,
+              isOpen: false,
+              lastActionTime: closeTimeStr,
+              logs: [
+                {
+                  id: `log_${closeNow}`,
+                  action: 'Đóng cổng',
+                  method: `Tự động đóng (${delaySec}s)`,
+                  time: closeTimeStr,
+                  date: 'Hôm nay',
+                  status: 'success',
+                },
+                ...(current.logs || []).slice(0, 49),
+              ],
+            };
+            gateStateRef.current = closed;
+            return closed;
+          });
+        }, delaySec * 1000);
+      }
+
+      setAlerts(prev => {
+        const lastGateAlert = prev.find(a => a.id.startsWith('alert_gate_'));
+        if (lastGateAlert) {
+          const tsPart = Number(lastGateAlert.id.split('_')[2] || 0);
+          if (Math.abs(now - tsPart) < 2500) return prev;
+        }
+        const newAlert = {
+          id: `alert_gate_${now}`,
+          title: willBeOpen ? 'Cổng đã mở' : 'Cổng đã khóa',
+          message: `Cổng ra vào được ${willBeOpen ? 'mở' : 'khóa'} (${safeMethod}).`,
+          type: 'info',
+          time: nowStr,
+          date: 'Vừa xong',
+        };
+        return [newAlert, ...prev.slice(0, 49)];
+      });
+    },
+    [dispatchPatchCommand]
+  );
 
   const updateGateMode = useCallback((mode, delaySec = 10) => {
     setGateState(prev => {
@@ -754,26 +891,29 @@ export const IoTProvider = ({ children }) => {
     });
   }, []);
 
-  // Kiểm tra kết nối LAN trực tiếp từ màn hình Cài đặt
-  const testLanConnection = useCallback(async (customUrl) => {
-    const target = (customUrl || getTargetLanUrl()).replace(':5000', '').replace(/\/+$/, '');
-    const start = Date.now();
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1800);
-      const res = await fetch(`${target}/api/sensors`, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const latency = Date.now() - start;
-        const json = await res.json();
-        applyIncomingTelemetry(json, 'Wi-Fi LAN', latency);
-        return { ok: true, latency };
+  // Kiểm tra kết nối LAN trực tiếp tới ESP32
+  const testLanConnection = useCallback(
+    async (customUrl) => {
+      const target = (customUrl || getTargetLanUrl()).replace(':5000', '').replace(/\/+$/, '');
+      const start = Date.now();
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 1800);
+        const res = await fetch(`${target}/api/sensors`, { signal: controller.signal });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          const latency = Date.now() - start;
+          const json = await res.json();
+          applyIncomingTelemetry(json, 'Wi-Fi LAN', latency);
+          return { ok: true, latency };
+        }
+        return { ok: false, error: `HTTP ${res.status}` };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Không thể kết nối LAN' };
       }
-      return { ok: false, error: `HTTP ${res.status}` };
-    } catch (err) {
-      return { ok: false, error: err?.message || 'Không thể kết nối LAN' };
-    }
-  }, [getTargetLanUrl, applyIncomingTelemetry]);
+    },
+    [getTargetLanUrl, applyIncomingTelemetry]
+  );
 
   const addSensor = useCallback((sensorData) => {
     const newSensor = {
@@ -788,7 +928,7 @@ export const IoTProvider = ({ children }) => {
       warningThreshold: Number(sensorData.warningThreshold) || 70,
       dangerThreshold: Number(sensorData.dangerThreshold) || 90,
       icon: sensorData.icon || 'hardware-chip-outline',
-      color: sensorData.color || '#3B82F6',
+      color: sensorData.color || '#111827',
       status: 'Bình thường',
       history: [sensorData.min || 0],
       isCustom: true,
@@ -801,8 +941,8 @@ export const IoTProvider = ({ children }) => {
     setAlerts(prev => [
       {
         id: `alert_add_${Date.now()}`,
-        title: 'Đã thêm cảm biến mới',
-        message: `Đã kết nối thành công: ${newSensor.name} (${newSensor.location})`,
+        title: 'Đã thêm thiết bị mới',
+        message: `Đã thêm ${newSensor.name} (${newSensor.location}).`,
         type: 'info',
         time: timeStr,
         date: 'Vừa xong',
@@ -825,18 +965,19 @@ export const IoTProvider = ({ children }) => {
     );
   }, []);
 
+  // Sự kiện mô phỏng nhanh phục vụ kiểm thử giao diện khi không có mạch thật
   const triggerSimulationEvent = useCallback((eventType) => {
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
     if (eventType === 'high_temp') {
       setSensors(prev =>
-        prev.map(s => (s.type === SENSOR_TYPES.TEMPERATURE ? { ...s, value: 41.5, status: 'Quá nhiệt nghiêm trọng!' } : s))
+        prev.map(s => (s.type === SENSOR_TYPES.TEMPERATURE ? { ...s, value: 41.5, status: 'Quá nhiệt!' } : s))
       );
       setAlerts(prev => [
         {
           id: `alert_sim_${Date.now()}`,
-          title: 'Quá nhiệt môi trường 41.5°C',
-          message: 'Cảm biến nhiệt độ phòng khách vượt mức báo động nguy hiểm (Ngưỡng 40°C)!',
+          title: 'Nhiệt độ cao 41.5°C',
+          message: 'Nhiệt độ phòng khách vượt ngưỡng an toàn (38°C).',
           type: 'danger',
           time: timeStr,
           date: 'Vừa xong',
@@ -845,45 +986,74 @@ export const IoTProvider = ({ children }) => {
       ]);
     } else if (eventType === 'fire_alert') {
       setSensors(prev =>
-        prev.map(s => ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') ? { ...s, value: 3500, status: 'Phát hiện LỬA!' } : s))
+        prev.map(s =>
+          s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'
+            ? { ...s, value: 3500, status: 'Phát hiện LỬA!' }
+            : s
+        )
       );
-      setSensorLeds(prev => ({ ...prev, flame: true }));
+      const nextLeds = { ...sensorLedsRef.current, flame: true };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
       setAlerts(prev => [
         {
           id: `alert_fire_${Date.now()}`,
-          title: 'BÁO ĐỘNG CHÁY: Phát hiện ngọn lửa',
-          message: 'Cảm biến lửa GPIO 32 ghi nhận tín hiệu lửa khẩn cấp! Đang nháy LED Đỏ (GPIO 25) và hú còi.',
+          title: 'Báo động cháy',
+          message: 'Phát hiện tín hiệu ngọn lửa! Đèn cảnh báo và còi đang hoạt động.',
           type: 'danger',
           time: timeStr,
           date: 'Vừa xong',
         },
         ...prev,
       ]);
-    } else if (eventType === 'loud_sound') {
-      const nextSoundLight = !isLightOnRef.current;
+    } else if (eventType === 'clear_fire') {
       setSensors(prev =>
-        prev.map(s => (s.type === SENSOR_TYPES.SOUND ? { ...s, value: 95, status: 'Tiếng ồn nguy hiểm!' } : s))
+        prev.map(s =>
+          s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'
+            ? { ...s, value: 0, status: 'An toàn' }
+            : s
+        )
       );
-      isLightOnRef.current = nextSoundLight;
-      setIsLightOn(nextSoundLight);
-      setSensorLeds(prev => ({ ...prev, sound: nextSoundLight }));
+      const nextLeds = { ...sensorLedsRef.current, flame: false };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
+    } else if (eventType === 'loud_sound') {
+      const nextSound = !sensorLedsRef.current.sound;
+      setSensors(prev =>
+        prev.map(s => (s.type === SENSOR_TYPES.SOUND ? { ...s, value: 92, status: 'Ồn ào' } : s))
+      );
+      const nextLeds = { ...sensorLedsRef.current, sound: nextSound };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
       setAlerts(prev => [
         {
           id: `alert_sound_${Date.now()}`,
-          title: 'Phát hiện tiếng vỗ tay / âm thanh lớn',
-          message: `Âm thanh đạt 95 dB vượt ngưỡng. Đã ${nextSoundLight ? 'BẬT' : 'TẮT'} Đèn Nhà tổng / Âm thanh (GPIO 14)!`,
+          title: 'Phát hiện tiếng vỗ tay',
+          message: `Âm thanh đạt 92 dB. Đã ${nextSound ? 'bật' : 'tắt'} Đèn phòng khách.`,
           type: 'warning',
           time: timeStr,
           date: 'Vừa xong',
         },
         ...prev,
       ]);
+    } else if (eventType === 'motion_detected') {
+      const nextPir = !sensorLedsRef.current.pir;
+      setSensors(prev =>
+        prev.map(s =>
+          s.type === SENSOR_TYPES.MOTION || s.id === 'sensor_motion'
+            ? { ...s, value: nextPir ? 1 : 0, status: nextPir ? 'Có chuyển động' : 'Yên tĩnh' }
+            : s
+        )
+      );
+      const nextLeds = { ...sensorLedsRef.current, pir: nextPir };
+      sensorLedsRef.current = nextLeds;
+      setSensorLeds(nextLeds);
     } else if (eventType === 'invalid_rfid') {
       setAlerts(prev => [
         {
           id: `alert_rfid_${Date.now()}`,
-          title: 'Cảnh báo an ninh cổng: Thẻ RFID lạ',
-          message: 'Phát hiện quẹt thẻ không hợp lệ (UID: 8A4B2C1D). Cổng đã từ chối mở!',
+          title: 'Thẻ RFID không hợp lệ',
+          message: 'Phát hiện quẹt thẻ lạ (UID: 8A4B2C1D). Cổng đã từ chối mở.',
           type: 'danger',
           time: timeStr,
           date: 'Vừa xong',
@@ -921,6 +1091,9 @@ export const IoTProvider = ({ children }) => {
     setSensors(INITIAL_SENSORS);
     setGateState(INITIAL_GATE_STATE);
     gateStateRef.current = INITIAL_GATE_STATE;
+    const defaultLeds = { sound: false, pir: false, flame: false };
+    sensorLedsRef.current = defaultLeds;
+    setSensorLeds(defaultLeds);
     await StorageService.clearAll();
   }, []);
 
@@ -942,6 +1115,8 @@ export const IoTProvider = ({ children }) => {
       mqttConfig: networkConfig,
       toggleGate,
       toggleLight,
+      toggleLed,
+      setAllLeds,
       isClothesOut,
       toggleClothesRack,
       updateGateMode,
@@ -972,6 +1147,8 @@ export const IoTProvider = ({ children }) => {
       isClothesOut,
       toggleGate,
       toggleLight,
+      toggleLed,
+      setAllLeds,
       toggleClothesRack,
       updateGateMode,
       testLanConnection,

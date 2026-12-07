@@ -84,9 +84,11 @@ volatile float nhietDo = 0.0;
 volatile float doAm = 0.0;
 volatile bool trangThaiCua = false;
 volatile bool trangThaiDen = false;
-volatile bool trangThaiDenLua = false;      // Trạng thái đèn LED riêng cho cảm biến lửa (GPIO 25)
-volatile bool trangThaiDenPIR = false;      // Trạng thái đèn LED riêng cho cảm biến chuyển động PIR (GPIO 33)
-volatile bool trangThaiDenAmThanh = false;  // Trạng thái đèn LED riêng cho cảm biến âm thanh LM393 (GPIO 14)
+volatile bool trangThaiDenLua = false;      // Trạng thái thực tế đèn LED 3 - Cảnh báo lửa (GPIO 25)
+volatile bool trangThaiDenPIR = false;      // Trạng thái thực tế đèn LED 2 - Chuyển động PIR (GPIO 33)
+volatile bool trangThaiDenAmThanh = false;  // Trạng thái thực tế đèn LED 1 - Đèn chính / Âm thanh (GPIO 14)
+volatile bool denLuaBatThuCong = false;     // Cờ bật/tắt thủ công từ App/Web cho LED 3 (GPIO 25)
+volatile bool denPIRBatThuCong = false;     // Cờ bật/tắt thủ công từ App/Web cho LED 2 (GPIO 33)
 volatile bool canhBaoLua = false;      // Cờ phát hiện ngọn lửa
 volatile int giaTriLua = 0;           // Giá trị cảm biến lửa
 volatile bool canGuiCloudNgay = false; // Cờ kích hoạt gửi đồng bộ Cloud tức thì
@@ -225,13 +227,17 @@ void xuLyBaoDongCoi() {
       }
     }
   } else {
-    // Trạng thái an toàn bình thường: Tắt còi và tắt đèn báo cháy tuyệt đối 100%
-    if (trangThaiAmThanh || trangThaiDenLua) {
+    // Trạng thái an toàn bình thường: Tắt còi tuyệt đối và trả LED 3 (GPIO 25) về đúng trạng thái công tắc thủ công
+    if (trangThaiAmThanh) {
       trangThaiAmThanh = false;
-      trangThaiDenLua = false;
-      digitalWrite(LED_LUA_PIN, LOW);
       tatCoi();
       mocKhoaAmThanhDoCoi = millis() + TRE_MO_KHOA_SAU_COI;
+      trangThaiDenLua = denLuaBatThuCong;
+      digitalWrite(LED_LUA_PIN, denLuaBatThuCong ? HIGH : LOW);
+      canGuiCloudNgay = true;
+    } else if (trangThaiDenLua != denLuaBatThuCong) {
+      trangThaiDenLua = denLuaBatThuCong;
+      digitalWrite(LED_LUA_PIN, denLuaBatThuCong ? HIGH : LOW);
     }
   }
 }
@@ -320,12 +326,51 @@ void dongCua(String nguon = "HE THONG") {
 }
 
 void datTrangThaiDen(bool batDen, String nguon = "APP") {
-  // Đèn Nhà tổng (App/Web) dùng chung bóng LED với đèn cảm biến âm thanh (GPIO 14) và đồng bộ LED Onboard (GPIO 2)
+  // Đèn LED 1: Đèn chính / Âm thanh (GPIO 14) đồng bộ với LED Onboard (GPIO 2)
   trangThaiDen = batDen;
   trangThaiDenAmThanh = batDen;
   digitalWrite(LED_AM_THANH_PIN, batDen ? HIGH : LOW);
   digitalWrite(LED_PIN, batDen ? HIGH : LOW);
-  Serial.printf("[DEN NHA / AM THANH - GPIO 14] Trang thai: %s | Nguon: %s\n", trangThaiDen ? "BAT" : "TAT", nguon.c_str());
+  Serial.printf("[LED 1 - DEN CHINH / AM THANH - GPIO 14] Trang thai: %s | Nguon: %s\n", trangThaiDen ? "BAT" : "TAT", nguon.c_str());
+
+  if (nguon != "Firebase App") {
+    canGuiCloudNgay = true;
+  }
+}
+
+void datTrangThaiDenPIR(bool batDen, String nguon = "APP") {
+  // Đèn LED 2: Đèn lối đi / Cảm biến chuyển động PIR (GPIO 33)
+  trangThaiDenPIR = batDen;
+  digitalWrite(LED_PIR_PIN, batDen ? HIGH : LOW);
+
+  // Phân biệt bật/tắt thủ công từ App/Web với bật/tắt tự động từ cảm biến PIR
+  if (nguon == "PIR Chuyen Dong") {
+    denBatBoiChuyenDong = true;
+  } else if (nguon == "PIR Het Nguoi") {
+    denBatBoiChuyenDong = false;
+  } else {
+    denPIRBatThuCong = batDen;
+    denBatBoiChuyenDong = false;
+  }
+
+  Serial.printf("[LED 2 - DEN LOI DI / PIR - GPIO 33] Trang thai: %s | Nguon: %s\n", trangThaiDenPIR ? "BAT" : "TAT", nguon.c_str());
+
+  if (nguon != "Firebase App") {
+    canGuiCloudNgay = true;
+  }
+}
+
+void datTrangThaiDenLua(bool batDen, String nguon = "APP") {
+  // Đèn LED 3: Đèn cảnh báo / Cảm biến lửa (GPIO 25)
+  denLuaBatThuCong = batDen;
+
+  // Khi không có cháy thật, áp dụng ngay trạng thái bật/tắt công tắc từ App/Web
+  if (!canhBaoLua) {
+    trangThaiDenLua = batDen;
+    digitalWrite(LED_LUA_PIN, batDen ? HIGH : LOW);
+  }
+
+  Serial.printf("[LED 3 - DEN CANH BAO / LUA - GPIO 25] Trang thai: %s | Nguon: %s\n", denLuaBatThuCong ? "BAT" : "TAT", nguon.c_str());
 
   if (nguon != "Firebase App") {
     canGuiCloudNgay = true;
@@ -520,21 +565,15 @@ void docCamBienChuyenDong() {
   if (coNguoi) {
     thoiGianPhatHienChuyenDong = millis(); // Cập nhật mốc thời gian có người
     if (!trangThaiDenPIR) {
-      // Bật đèn LED riêng cho cảm biến chuyển động PIR (GPIO 33)
-      trangThaiDenPIR = true;
-      denBatBoiChuyenDong = true;
-      digitalWrite(LED_PIR_PIN, HIGH);
-      canGuiCloudNgay = true;
+      // Tự động bật LED 2 (GPIO 33) khi phát hiện người di chuyển
+      datTrangThaiDenPIR(true, "PIR Chuyen Dong");
       Serial.println("\n[PIR CHUYEN DONG] >> PHAT HIEN CO NGUOI -> TU DONG BAT DEN PIR (GPIO 33)!");
     }
   }
 
-  // Tự động tắt đèn PIR nếu sau 10 giây không còn người di chuyển
-  if (denBatBoiChuyenDong && !coNguoi && (millis() - thoiGianPhatHienChuyenDong >= THOI_GIAN_SANG_DEN_PIR)) {
-    denBatBoiChuyenDong = false;
-    trangThaiDenPIR = false;
-    digitalWrite(LED_PIR_PIN, LOW);
-    canGuiCloudNgay = true;
+  // Chỉ tự động tắt LED 2 sau 10 giây nếu đèn do PIR bật (không tắt nếu người dùng bật công tắc thủ công)
+  if (denBatBoiChuyenDong && !denPIRBatThuCong && !coNguoi && (millis() - thoiGianPhatHienChuyenDong >= THOI_GIAN_SANG_DEN_PIR)) {
+    datTrangThaiDenPIR(false, "PIR Het Nguoi");
     Serial.println("\n[PIR CHUYEN DONG] -- Khong con nguoi sau 10 giay -> Tu dong TAT DEN PIR (GPIO 33)!");
   }
 
@@ -746,9 +785,9 @@ void guiDuLieuCloud() {
   guiLenFirebase();
 }
 
-void xoaLenhFirebase(bool xoaCong, bool xoaDen) {
+void xoaLenhFirebase(bool xoaCong, bool xoaDenChinh, bool xoaDenSound, bool xoaDenPIR, bool xoaDenLua) {
   if (WiFi.status() != WL_CONNECTED) return;
-  if (!xoaCong && !xoaDen) return;
+  if (!xoaCong && !xoaDenChinh && !xoaDenSound && !xoaDenPIR && !xoaDenLua) return;
 
   fbSendClient.setInsecure();
   fbSendClient.setTimeout(3000);
@@ -765,9 +804,24 @@ void xoaLenhFirebase(bool xoaCong, bool xoaDen) {
       body += "\"gate\":null";
       canDauPhay = true;
     }
-    if (xoaDen) {
+    if (xoaDenChinh) {
       if (canDauPhay) body += ",";
       body += "\"light\":null";
+      canDauPhay = true;
+    }
+    if (xoaDenSound) {
+      if (canDauPhay) body += ",";
+      body += "\"led_sound\":null";
+      canDauPhay = true;
+    }
+    if (xoaDenPIR) {
+      if (canDauPhay) body += ",";
+      body += "\"led_pir\":null";
+      canDauPhay = true;
+    }
+    if (xoaDenLua) {
+      if (canDauPhay) body += ",";
+      body += "\"led_flame\":null";
       canDauPhay = true;
     }
     body += "}";
@@ -782,12 +836,19 @@ void xuLyPayloadLenhFirebase(const String& payload) {
   if (payload == "null" || payload.length() <= 2) return;
 
   bool coLenhCong = false;
-  bool coLenhDen = false;
+  bool coLenhDenChinh = false;
+  bool coLenhDenSound = false;
+  bool coLenhDenPIR = false;
+  bool coLenhDenLua = false;
 
-  // Hỗ trợ cả định dạng JSON trực tiếp (GET / path:"/") lẫn SSE sub-path (path:"/gate", path:"/light")
+  // Hỗ trợ cả định dạng JSON tổng (GET / path:"/") lẫn SSE sub-path cho từng thiết bị
   bool isSubPathGate = (payload.indexOf("\"path\":\"/gate\"") >= 0);
   bool isSubPathLight = (payload.indexOf("\"path\":\"/light\"") >= 0);
+  bool isSubPathLedSound = (payload.indexOf("\"path\":\"/led_sound\"") >= 0);
+  bool isSubPathLedPir = (payload.indexOf("\"path\":\"/led_pir\"") >= 0);
+  bool isSubPathLedFlame = (payload.indexOf("\"path\":\"/led_flame\"") >= 0);
 
+  // 1. Xử lý lệnh điều khiển Cổng ra vào
   if (payload.indexOf("\"gate\":true") >= 0 || (isSubPathGate && payload.indexOf("\"data\":true") >= 0)) {
     coLenhCong = true;
     if (!trangThaiCua) moCua("Firebase App", false);
@@ -798,18 +859,51 @@ void xuLyPayloadLenhFirebase(const String& payload) {
     canGuiCloudNgay = true;
   }
 
+  // 2. Xử lý lệnh điều khiển LED 1 - Đèn chính / Âm thanh (GPIO 14 & GPIO 2)
   if (payload.indexOf("\"light\":true") >= 0 || (isSubPathLight && payload.indexOf("\"data\":true") >= 0)) {
-    coLenhDen = true;
+    coLenhDenChinh = true;
     if (!trangThaiDen) datTrangThaiDen(true, "Firebase App");
     canGuiCloudNgay = true;
   } else if (payload.indexOf("\"light\":false") >= 0 || (isSubPathLight && payload.indexOf("\"data\":false") >= 0)) {
-    coLenhDen = true;
+    coLenhDenChinh = true;
     if (trangThaiDen) datTrangThaiDen(false, "Firebase App");
     canGuiCloudNgay = true;
   }
 
-  if (coLenhCong || coLenhDen) {
-    xoaLenhFirebase(coLenhCong, coLenhDen);
+  if (payload.indexOf("\"led_sound\":true") >= 0 || (isSubPathLedSound && payload.indexOf("\"data\":true") >= 0)) {
+    coLenhDenSound = true;
+    if (!trangThaiDen) datTrangThaiDen(true, "Firebase App");
+    canGuiCloudNgay = true;
+  } else if (payload.indexOf("\"led_sound\":false") >= 0 || (isSubPathLedSound && payload.indexOf("\"data\":false") >= 0)) {
+    coLenhDenSound = true;
+    if (trangThaiDen) datTrangThaiDen(false, "Firebase App");
+    canGuiCloudNgay = true;
+  }
+
+  // 3. Xử lý lệnh điều khiển LED 2 - Đèn lối đi / PIR (GPIO 33)
+  if (payload.indexOf("\"led_pir\":true") >= 0 || (isSubPathLedPir && payload.indexOf("\"data\":true") >= 0)) {
+    coLenhDenPIR = true;
+    if (!trangThaiDenPIR || !denPIRBatThuCong) datTrangThaiDenPIR(true, "Firebase App");
+    canGuiCloudNgay = true;
+  } else if (payload.indexOf("\"led_pir\":false") >= 0 || (isSubPathLedPir && payload.indexOf("\"data\":false") >= 0)) {
+    coLenhDenPIR = true;
+    if (trangThaiDenPIR || denPIRBatThuCong) datTrangThaiDenPIR(false, "Firebase App");
+    canGuiCloudNgay = true;
+  }
+
+  // 4. Xử lý lệnh điều khiển LED 3 - Đèn cảnh báo / Lửa (GPIO 25)
+  if (payload.indexOf("\"led_flame\":true") >= 0 || (isSubPathLedFlame && payload.indexOf("\"data\":true") >= 0)) {
+    coLenhDenLua = true;
+    if (!denLuaBatThuCong || !trangThaiDenLua) datTrangThaiDenLua(true, "Firebase App");
+    canGuiCloudNgay = true;
+  } else if (payload.indexOf("\"led_flame\":false") >= 0 || (isSubPathLedFlame && payload.indexOf("\"data\":false") >= 0)) {
+    coLenhDenLua = true;
+    if (denLuaBatThuCong || trangThaiDenLua) datTrangThaiDenLua(false, "Firebase App");
+    canGuiCloudNgay = true;
+  }
+
+  if (coLenhCong || coLenhDenChinh || coLenhDenSound || coLenhDenPIR || coLenhDenLua) {
+    xoaLenhFirebase(coLenhCong, coLenhDenChinh, coLenhDenSound, coLenhDenPIR, coLenhDenLua);
   }
 }
 
@@ -944,9 +1038,48 @@ void xuLyDieuKhienCua() {
 void xuLyDieuKhienDen() {
   thietLapCORS();
   String body = server.arg("plain");
-  // Kiểm tra chính xác giá trị JSON để tránh nhầm tên khóa "on" khi nhận {"light":false,"on":false}
-  bool batDen = (body.indexOf("\"light\":true") >= 0 || body.indexOf("\"on\":true") >= 0);
-  datTrangThaiDen(batDen, "Web App LAN");
+  bool daXuLy = false;
+
+  // Hỗ trợ bật/tắt đồng loạt cả 3 đèn khi nhận {"led":"all","on":true/false}
+  if (body.indexOf("\"led\":\"all\"") >= 0) {
+    bool batTatCa = (body.indexOf("\"on\":true") >= 0 || body.indexOf("\"light\":true") >= 0);
+    datTrangThaiDen(batTatCa, "Web App LAN");
+    datTrangThaiDenPIR(batTatCa, "Web App LAN");
+    datTrangThaiDenLua(batTatCa, "Web App LAN");
+    daXuLy = true;
+  } else {
+    // Kiểm tra lệnh riêng cho từng đèn trong 3 công tắc
+    if (body.indexOf("\"led_flame\":true") >= 0 || (body.indexOf("\"led\":\"flame\"") >= 0 && body.indexOf("\"on\":true") >= 0)) {
+      datTrangThaiDenLua(true, "Web App LAN");
+      daXuLy = true;
+    } else if (body.indexOf("\"led_flame\":false") >= 0 || (body.indexOf("\"led\":\"flame\"") >= 0 && body.indexOf("\"on\":false") >= 0)) {
+      datTrangThaiDenLua(false, "Web App LAN");
+      daXuLy = true;
+    }
+
+    if (body.indexOf("\"led_pir\":true") >= 0 || (body.indexOf("\"led\":\"pir\"") >= 0 && body.indexOf("\"on\":true") >= 0)) {
+      datTrangThaiDenPIR(true, "Web App LAN");
+      daXuLy = true;
+    } else if (body.indexOf("\"led_pir\":false") >= 0 || (body.indexOf("\"led\":\"pir\"") >= 0 && body.indexOf("\"on\":false") >= 0)) {
+      datTrangThaiDenPIR(false, "Web App LAN");
+      daXuLy = true;
+    }
+
+    if (body.indexOf("\"led_sound\":true") >= 0 || (body.indexOf("\"led\":\"sound\"") >= 0 && body.indexOf("\"on\":true") >= 0)) {
+      datTrangThaiDen(true, "Web App LAN");
+      daXuLy = true;
+    } else if (body.indexOf("\"led_sound\":false") >= 0 || (body.indexOf("\"led\":\"sound\"") >= 0 && body.indexOf("\"on\":false") >= 0)) {
+      datTrangThaiDen(false, "Web App LAN");
+      daXuLy = true;
+    }
+
+    // Giữ tương thích hoàn toàn với payload cũ {"light":true/false,"on":true/false}
+    if (!daXuLy) {
+      bool batDen = (body.indexOf("\"light\":true") >= 0 || body.indexOf("\"on\":true") >= 0);
+      datTrangThaiDen(batDen, "Web App LAN");
+    }
+  }
+
   server.send(200, "application/json", taoChuoiJson());
 }
 

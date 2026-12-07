@@ -1,27 +1,27 @@
 // ====================================================================
-// HỆ THỐNG THIẾT KẾ SMART HOME HIỆN ĐẠI (ADAPTIVE WEB & MOBILE)
-// Tối ưu hiển thị full màn hình trên Web Desktop và App Di Động
+// HỆ THỐNG THIẾT KẾ NHÀ THÔNG MINH TỐI GIẢN (MINIMALIST SMART HOME)
+// Tông trung tính ấm, khoảng thở rộng, điểm nhấn ánh sáng & trạng thái rõ ràng
 // ====================================================================
 
 export const COLORS = {
-  // Màu thương hiệu chính
-  primary: '#2563EB',        // Xanh dương chủ đạo (Blue 600)
-  primaryLight: '#3B82F6',   // Xanh sáng (Blue 500)
-  primaryDark: '#1D4ED8',    // Xanh đậm (Blue 700)
-  primaryMuted: '#EFF6FF',   // Nền nhấn xanh nhạt (Blue 50)
-  primaryBorder: '#BFDBFE',  // Viền xanh nhạt (Blue 200)
+  // Màu chủ đạo tối giản (Obsidian / Slate mực đậm)
+  primary: '#111827',
+  primaryLight: '#374151',
+  primaryDark: '#030712',
+  primaryMuted: '#F3F4F6',
+  primaryBorder: '#D1D5DB',
 
-  // Màu phụ trợ
-  secondary: '#0D9488',
+  // Màu nhấn chức năng (dùng tiết chế cho liên kết & biểu đồ)
+  accent: '#2563EB',
+  accentMuted: '#EFF6FF',
+  accentBorder: '#BFDBFE',
+
+  secondary: '#0F766E',
   secondaryLight: '#14B8A6',
   secondaryMuted: '#F0FDFA',
   secondaryBorder: '#99F6E4',
 
-  accent: '#4F46E5',         // Tím chàm (Indigo 600)
-  accentMuted: '#EEF2FF',
-  accentBorder: '#C7D2FE',
-
-  // Màu trạng thái ngữ nghĩa
+  // Màu trạng thái ngữ nghĩa (chỉ bật nổi khi thiết bị hoạt động hoặc cảnh báo)
   success: '#059669',
   successLight: '#10B981',
   successMuted: '#ECFDF5',
@@ -42,44 +42,49 @@ export const COLORS = {
   infoMuted: '#F0F9FF',
   infoBorder: '#BAE6FD',
 
-  // Màu riêng từng thiết bị & cảm biến
+  // Màu riêng cho từng thiết bị nhà thông minh (nhẹ nhàng, tinh tế)
+  lightWarm: '#D97706',
+  lightWarmBg: '#FFFDF4',
+  lightWarmBorder: '#FDE68A',
+  lightWarmIconBg: '#FEF3C7',
+
   water: '#0284C7',
   waterLight: '#E0F2FE',
-  sound: '#DB2777',
-  soundLight: '#FCE7F3',
+  sound: '#0F766E',
+  soundLight: '#F0FDFA',
   temperature: '#E11D48',
-  temperatureLight: '#FFE4E6',
+  temperatureLight: '#FFF1F2',
   humidity: '#0284C7',
-  humidityLight: '#E0F2FE',
-  gate: '#4F46E5',
-  gateLight: '#EEF2FF',
-  lightBulb: '#CA8A04',
-  lightBulbBg: '#FEF9C3',
-  flame: '#EA580C',
-  flameLight: '#FFEDD5',
-  motion: '#7C3AED',
-  motionLight: '#EDE9FE',
+  humidityLight: '#F0F9FF',
+  gate: '#111827',
+  gateLight: '#F3F4F6',
+  lightBulb: '#D97706',
+  lightBulbBg: '#FEF3C7',
+  flame: '#DC2626',
+  flameLight: '#FEF2F2',
+  motion: '#4F46E5',
+  motionLight: '#EEF2FF',
 
-  // Hệ màu nền sạch, thoáng, tương phản cao
-  background: '#F4F7FB',      // Nền xám xanh rất dịu
-  cardBg: '#FFFFFF',          // Nền thẻ Card trắng tinh khiết
-  cardBgHover: '#F8FAFC',
-  cardSubtle: '#F8FAFC',
+  // Hệ màu bề mặt sạch, tinh giản kiểu Apple Home / Aqara
+  background: '#F5F5F7',
+  cardBg: '#FFFFFF',
+  cardBgHover: '#FAFAFB',
+  cardSubtle: '#F4F4F6',
   surface: '#FFFFFF',
-  border: '#E2E8F0',          // Viền thẻ 1px sắc nét
-  borderLight: '#F1F5F9',
-  borderFocus: '#93C5FD',
+  border: '#E8E8ED',
+  borderLight: '#F1F1F4',
+  borderFocus: '#9CA3AF',
 
-  // Hệ màu chữ tương phản cao
-  textPrimary: '#0F172A',     // Slate 900
-  textSecondary: '#475569',   // Slate 600
-  textMuted: '#64748B',       // Slate 500
+  // Hệ màu chữ tương phản rõ nét
+  textPrimary: '#111827',
+  textSecondary: '#6B7280',
+  textMuted: '#9CA3AF',
   textInverse: '#FFFFFF',
 
   // Cơ bản
   white: '#FFFFFF',
   black: '#000000',
-  overlay: 'rgba(15, 23, 42, 0.45)',
+  overlay: 'rgba(17, 24, 39, 0.4)',
 };
 
 export const SIZES = {
@@ -92,32 +97,33 @@ export const SIZES = {
   xxxl: 32,
   radiusSm: 10,
   radiusMd: 14,
-  radiusLg: 18,
+  radiusLg: 20,
   radiusXl: 24,
   radiusFull: 9999,
-  contentMaxWidth: 1180, // Chiều rộng tối đa nội dung trên Desktop Web full màn hình
+  contentMaxWidth: 1040, // Độ rộng tối ưu giúp mắt dễ quét trên Desktop Web
+  mobileMaxWidth: 520,   // Độ rộng tối đa cho modal trên màn hình lớn
 };
 
 export const SHADOWS = {
   small: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 1,
   },
   medium: {
-    shadowColor: '#0F172A',
+    shadowColor: '#111827',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.05,
     shadowRadius: 14,
-    elevation: 4,
+    elevation: 3,
   },
   large: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.1,
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.08,
     shadowRadius: 24,
-    elevation: 8,
+    elevation: 6,
   },
 };

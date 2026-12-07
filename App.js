@@ -11,7 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { IoTProvider, useIoT } from './src/context/IoTContext';
-import { COLORS, SIZES, SHADOWS } from './src/constants/theme';
+import { COLORS, SIZES } from './src/constants/theme';
 import ScalePressable from './src/components/ScalePressable';
 
 import DashboardScreen from './src/screens/DashboardScreen';
@@ -22,7 +22,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 
 const VALID_TABS = ['Dashboard', 'Gate', 'History', 'Alerts', 'Settings'];
 
-// Đọc tab ban đầu từ URL hash trên Web để giữ nguyên trang khi F5
+// Đọc tab ban đầu từ URL hash trên Web để giữ nguyên màn hình khi tải lại trang
 const getInitialTab = () => {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return 'Dashboard';
   const hash = window.location.hash.replace('#', '').toLowerCase();
@@ -42,11 +42,12 @@ function MainApp() {
     lastSyncLatencyMs,
   } = useIoT();
 
-  const isWideLayout = Platform.OS === 'web' && width >= 820;
+  const isWideLayout = Platform.OS === 'web' && width >= 860;
 
+  // Tối ưu kiểu chữ hệ thống và cuộn trang mượt mà trên Web
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const styleId = 'smart-home-full-web-polish';
+    const styleId = 'smart-home-minimal-web-polish';
     let styleEl = document.getElementById(styleId);
     if (!styleEl) {
       styleEl = document.createElement('style');
@@ -60,6 +61,7 @@ function MainApp() {
         margin: 0;
         padding: 0;
         background-color: ${COLORS.background};
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         touch-action: manipulation;
@@ -71,11 +73,11 @@ function MainApp() {
         box-sizing: border-box;
       }
       ::-webkit-scrollbar {
-        width: 5px;
-        height: 5px;
+        width: 6px;
+        height: 6px;
       }
       ::-webkit-scrollbar-thumb {
-        background: rgba(148, 163, 184, 0.38);
+        background: rgba(17, 24, 39, 0.14);
         border-radius: 9999px;
       }
       ::-webkit-scrollbar-track {
@@ -84,12 +86,11 @@ function MainApp() {
     `;
   }, []);
 
-  // Đồng bộ URL hash khi người dùng bấm Back/Forward trên trình duyệt
+  // Đồng bộ URL hash khi bấm nút Back/Forward trên trình duyệt
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const handleHashChange = () => {
-      const nextTab = getInitialTab();
-      setActiveTab(nextTab);
+      setActiveTab(getInitialTab());
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
@@ -108,116 +109,101 @@ function MainApp() {
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;
 
   const tabs = [
-    { key: 'Dashboard', label: 'Trang chủ', icon: 'home-outline', activeIcon: 'home' },
+    { key: 'Dashboard', label: 'Nhà', icon: 'home-outline', activeIcon: 'home' },
     {
       key: 'Gate',
-      label: 'Cổng vào',
+      label: 'Cổng',
       icon: 'lock-closed-outline',
       activeIcon: 'lock-closed',
-      badge: gateState.isOpen ? 'Mở' : null,
-      badgeColor: COLORS.warning,
+      dotColor: gateState.isOpen ? COLORS.warning : null,
     },
-    { key: 'History', label: 'Thống kê', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+    { key: 'History', label: 'Thống kê', icon: 'stats-chart-outline', activeIcon: 'stats-chart' },
     {
       key: 'Alerts',
       label: 'Thông báo',
       icon: 'notifications-outline',
       activeIcon: 'notifications',
       badge: unreadAlerts > 0 ? (unreadAlerts > 9 ? '9+' : String(unreadAlerts)) : null,
-      badgeColor: COLORS.danger,
     },
-    { key: 'Settings', label: 'Cài đặt', icon: 'settings-outline', activeIcon: 'settings' },
+    { key: 'Settings', label: 'Cài đặt', icon: 'options-outline', activeIcon: 'options' },
   ];
 
   const statusText = isHardwareConnected
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
-      ? `LAN ${lastSyncLatencyMs}ms`
-      : connectionSource || 'Cloud Live'
-    : 'Chờ thiết bị';
+      ? `LAN • ${lastSyncLatencyMs}ms`
+      : 'Trực tuyến'
+    : connectionSource === 'Mô phỏng'
+    ? 'Chế độ mô phỏng'
+    : 'Chờ kết nối';
+
+  const statusDotColor = isHardwareConnected
+    ? COLORS.success
+    : connectionSource === 'Mô phỏng'
+    ? COLORS.warning
+    : COLORS.textMuted;
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" backgroundColor={COLORS.background} />
 
       <View style={[styles.rootLayout, isWideLayout && styles.rootLayoutWide]}>
-        {/* Sidebar gọn gàng cho Desktop Web */}
+        {/* Thanh điều hướng bên trái tối giản dành cho Desktop Web */}
         {isWideLayout && (
           <View style={styles.sidebar}>
-            <View style={styles.sidebarBrand}>
-              <View style={styles.brandLogoBox}>
-                <Ionicons name="home" size={19} color={COLORS.white} />
+            <View>
+              <View style={styles.brandRow}>
+                <View style={styles.brandMark}>
+                  <Ionicons name="home" size={17} color={COLORS.white} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.brandTitle}>Smart Home</Text>
+                  <Text style={styles.brandSub}>Nhà thông minh</Text>
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.brandTitle}>Smart Home</Text>
-                <Text style={styles.brandSub}>Nhóm 3 • IoT</Text>
-              </View>
-            </View>
 
-            <View style={styles.sidebarNavList}>
-              {tabs.map(tab => {
-                const isActive = activeTab === tab.key;
-                return (
-                  <ScalePressable
-                    key={tab.key}
-                    style={[styles.sidebarNavItem, isActive && styles.sidebarNavItemActive]}
-                    onPress={() => handleSelectTab(tab.key)}
-                    scaleTo={0.97}
-                  >
-                    <Ionicons
-                      name={isActive ? tab.activeIcon : tab.icon}
-                      size={19}
-                      color={isActive ? COLORS.primary : COLORS.textSecondary}
-                    />
-                    <Text
-                      style={[
-                        styles.sidebarNavLabel,
-                        isActive && styles.sidebarNavLabelActive,
-                      ]}
+              <View style={styles.navList}>
+                {tabs.map(tab => {
+                  const isActive = activeTab === tab.key;
+                  return (
+                    <ScalePressable
+                      key={tab.key}
+                      style={[styles.navItem, isActive && styles.navItemActive]}
+                      onPress={() => handleSelectTab(tab.key)}
+                      scaleTo={0.98}
                     >
-                      {tab.label}
-                    </Text>
-                    {tab.badge && (
-                      <View
-                        style={[
-                          styles.sidebarBadge,
-                          { backgroundColor: tab.badgeColor || COLORS.danger },
-                        ]}
-                      >
-                        <Text style={styles.sidebarBadgeText}>{tab.badge}</Text>
-                      </View>
-                    )}
-                  </ScalePressable>
-                );
-              })}
+                      <Ionicons
+                        name={isActive ? tab.activeIcon : tab.icon}
+                        size={18}
+                        color={isActive ? COLORS.textPrimary : COLORS.textSecondary}
+                      />
+                      <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>
+                        {tab.label}
+                      </Text>
+
+                      {tab.badge ? (
+                        <View style={styles.navBadge}>
+                          <Text style={styles.navBadgeText}>{tab.badge}</Text>
+                        </View>
+                      ) : tab.dotColor ? (
+                        <View style={[styles.navDot, { backgroundColor: tab.dotColor }]} />
+                      ) : null}
+                    </ScalePressable>
+                  );
+                })}
+              </View>
             </View>
 
-            {/* Thẻ trạng thái kết nối duy nhất ở đáy Sidebar */}
-            <View
-              style={[
-                styles.sidebarConnPill,
-                isHardwareConnected ? styles.sidebarConnOn : styles.sidebarConnOff,
-              ]}
-            >
-              <View
-                style={[
-                  styles.connPulseDot,
-                  { backgroundColor: isHardwareConnected ? COLORS.success : COLORS.danger },
-                ]}
-              />
-              <Text
-                style={[
-                  styles.connTitle,
-                  { color: isHardwareConnected ? '#065F46' : '#991B1B' },
-                ]}
-                numberOfLines={1}
-              >
+            {/* Chỉ báo kết nối tối giản ở cuối thanh điều hướng */}
+            <View style={styles.sidebarFooter}>
+              <View style={[styles.connDot, { backgroundColor: statusDotColor }]} />
+              <Text style={styles.connText} numberOfLines={1}>
                 {statusText}
               </Text>
             </View>
           </View>
         )}
 
-        {/* Vùng nội dung chính */}
+        {/* Vùng hiển thị nội dung chính */}
         <View style={styles.mainStage}>
           <View style={styles.contentArea}>
             {activeTab === 'Dashboard' && <DashboardScreen onNavigateTab={handleSelectTab} />}
@@ -227,9 +213,9 @@ function MainApp() {
             {activeTab === 'Settings' && <SettingsScreen onNavigateTab={handleSelectTab} />}
           </View>
 
-          {/* Bottom Tab Bar cho Mobile */}
+          {/* Thanh Tab dưới đáy tối giản cho Mobile */}
           {!isWideLayout && (
-            <View style={styles.tabBarContainer}>
+            <View style={styles.tabBar}>
               <View style={styles.tabBarInner}>
                 {tabs.map(tab => {
                   const isActive = activeTab === tab.key;
@@ -239,26 +225,24 @@ function MainApp() {
                       containerStyle={styles.tabPressable}
                       style={styles.tabItem}
                       onPress={() => handleSelectTab(tab.key)}
-                      scaleTo={0.92}
+                      scaleTo={0.93}
                     >
-                      <View style={[styles.iconPill, isActive && styles.iconPillActive]}>
+                      <View style={styles.tabIconWrap}>
                         <Ionicons
                           name={isActive ? tab.activeIcon : tab.icon}
                           size={21}
-                          color={isActive ? COLORS.primary : COLORS.textMuted}
+                          color={isActive ? COLORS.textPrimary : COLORS.textMuted}
                         />
-                        {tab.badge && (
-                          <View style={[styles.tabBadge, { backgroundColor: tab.badgeColor || COLORS.danger }]}>
+                        {tab.badge ? (
+                          <View style={styles.tabBadge}>
                             <Text style={styles.tabBadgeText}>{tab.badge}</Text>
                           </View>
-                        )}
+                        ) : tab.dotColor ? (
+                          <View style={[styles.tabDot, { backgroundColor: tab.dotColor }]} />
+                        ) : null}
                       </View>
-
                       <Text
-                        style={[
-                          styles.tabLabel,
-                          isActive ? styles.tabLabelActive : styles.tabLabelInactive,
-                        ]}
+                        style={[styles.tabLabel, isActive && styles.tabLabelActive]}
                         numberOfLines={1}
                       >
                         {tab.label}
@@ -288,7 +272,7 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     backgroundColor: COLORS.background,
-    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) : 0,
+    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight || 28 : 0,
   },
   rootLayout: {
     flex: 1,
@@ -297,105 +281,104 @@ const styles = StyleSheet.create({
   rootLayoutWide: {
     flexDirection: 'row',
   },
+  // Desktop Sidebar tối giản
   sidebar: {
     width: 224,
     backgroundColor: COLORS.cardBg,
     borderRightWidth: 1,
     borderRightColor: COLORS.border,
     paddingHorizontal: 14,
-    paddingVertical: 20,
+    paddingVertical: 24,
     justifyContent: 'space-between',
   },
-  sidebarBrand: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 6,
-    marginBottom: 22,
+    gap: 11,
+    paddingHorizontal: 8,
+    marginBottom: 28,
   },
-  brandLogoBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  brandMark: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SHADOWS.small,
   },
   brandTitle: {
-    fontSize: 16.5,
-    fontWeight: '800',
+    fontSize: 15.5,
+    fontWeight: '700',
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
   },
   brandSub: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontWeight: '500',
     color: COLORS.textMuted,
   },
-  sidebarNavList: {
-    gap: 4,
-    flex: 1,
+  navList: {
+    gap: 3,
   },
-  sidebarNavItem: {
+  navItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: SIZES.radiusMd,
+    borderRadius: 12,
   },
-  sidebarNavItemActive: {
-    backgroundColor: COLORS.primaryMuted,
+  navItemActive: {
+    backgroundColor: COLORS.cardSubtle,
   },
-  sidebarNavLabel: {
+  navLabel: {
     flex: 1,
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '500',
     color: COLORS.textSecondary,
   },
-  sidebarNavLabelActive: {
-    color: COLORS.primaryDark,
-    fontWeight: '800',
+  navLabelActive: {
+    color: COLORS.textPrimary,
+    fontWeight: '700',
   },
-  sidebarBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+  navBadge: {
+    backgroundColor: COLORS.danger,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     borderRadius: SIZES.radiusFull,
-    minWidth: 22,
+    minWidth: 19,
     alignItems: 'center',
   },
-  sidebarBadgeText: {
+  navBadgeText: {
     color: COLORS.white,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
   },
-  sidebarConnPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: SIZES.radiusMd,
-    borderWidth: 1,
-  },
-  sidebarConnOn: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
-  },
-  sidebarConnOff: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-  },
-  connPulseDot: {
+  navDot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
   },
-  connTitle: {
-    fontSize: 12,
-    fontWeight: '800',
+  sidebarFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.cardSubtle,
   },
+  connDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  connText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  // Main content
   mainStage: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -403,20 +386,19 @@ const styles = StyleSheet.create({
   contentArea: {
     flex: 1,
   },
-  tabBarContainer: {
+  // Mobile Bottom Tab Bar
+  tabBar: {
     width: '100%',
     backgroundColor: COLORS.cardBg,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    paddingTop: 6,
+    paddingTop: 8,
     paddingBottom: Platform.OS === 'ios' ? 22 : 10,
-    ...SHADOWS.medium,
   },
   tabBarInner: {
-    width: '100%',
     flexDirection: 'row',
-    paddingHorizontal: 6,
     alignItems: 'center',
+    paddingHorizontal: 6,
   },
   tabPressable: {
     flex: 1,
@@ -424,47 +406,51 @@ const styles = StyleSheet.create({
   tabItem: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 2,
+    gap: 3,
   },
-  iconPill: {
+  tabIconWrap: {
     position: 'relative',
-    width: 46,
-    height: 30,
-    borderRadius: 15,
+    width: 32,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  iconPillActive: {
-    backgroundColor: COLORS.primaryMuted,
   },
   tabLabel: {
     fontSize: 10.5,
-    marginTop: 2,
-    fontWeight: '600',
+    fontWeight: '500',
+    color: COLORS.textMuted,
   },
   tabLabelActive: {
-    color: COLORS.primary,
-    fontWeight: '800',
-  },
-  tabLabelInactive: {
-    color: COLORS.textMuted,
+    color: COLORS.textPrimary,
+    fontWeight: '700',
   },
   tabBadge: {
     position: 'absolute',
-    top: -2,
-    right: 2,
-    borderRadius: 9,
-    minWidth: 16,
-    height: 16,
+    top: -3,
+    right: -3,
+    backgroundColor: COLORS.danger,
+    borderRadius: 8,
+    minWidth: 15,
+    height: 15,
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
     borderWidth: 1.5,
     borderColor: COLORS.cardBg,
   },
   tabBadgeText: {
     color: COLORS.white,
-    fontSize: 9,
-    fontWeight: '800',
+    fontSize: 8.5,
+    fontWeight: '700',
+  },
+  tabDot: {
+    position: 'absolute',
+    top: 0,
+    right: 2,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1.5,
+    borderColor: COLORS.cardBg,
   },
 });
