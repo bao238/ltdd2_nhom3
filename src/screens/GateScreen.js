@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
@@ -9,18 +9,26 @@ import ToggleSwitch from '../components/ToggleSwitch';
 
 export default function GateScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
-  const isWide = Platform.OS === 'web' && width >= 860;
+  const isWide = width >= 860;
 
   const { gateState, toggleGate, updateGateMode, rfidInfo, clearGateLogs } = useIoT();
   const isOpen = gateState.isOpen;
 
-  const [selectedDelay, setSelectedDelay] = useState(gateState.autoCloseDelaySec || 10);
+  // Đọc trực tiếp độ trễ từ gateState để luôn đồng bộ khi khôi phục hoặc đổi ngữ cảnh
+  const selectedDelay = gateState.autoCloseDelaySec || 10;
   const [showAllLogs, setShowAllLogs] = useState(false);
 
   const delays = [5, 10, 15, 30, 60];
 
+  const handleOpenAlerts = useCallback(() => {
+    if (onNavigateTab) onNavigateTab('Alerts');
+  }, [onNavigateTab]);
+
+  const handleOpenSettings = useCallback(() => {
+    if (onNavigateTab) onNavigateTab('Settings');
+  }, [onNavigateTab]);
+
   const handleSelectDelay = (sec) => {
-    setSelectedDelay(sec);
     updateGateMode('Auto-Close', sec);
   };
 
@@ -52,7 +60,8 @@ export default function GateScreen({ onNavigateTab }) {
       <Header
         title="Cổng ra vào"
         subtitle={isOpen ? 'Đang mở' : 'Đã khóa an toàn'}
-        onOpenAlerts={() => onNavigateTab && onNavigateTab('Alerts')}
+        onOpenAlerts={handleOpenAlerts}
+        onOpenSettings={handleOpenSettings}
       />
 
       <ScrollView
@@ -61,30 +70,54 @@ export default function GateScreen({ onNavigateTab }) {
       >
         <View style={styles.pageInner}>
           <View style={[styles.topGrid, isWide && styles.topGridWide]}>
-            {/* Điều khiển cổng chính */}
+            {/* Cột trái: Điều khiển cổng chính cân bằng chiều cao với cột phải trên Desktop */}
             <View style={[styles.gridCol, isWide && { flex: 1 }]}>
-              <View style={[styles.gateCard, isOpen && styles.gateCardOpen]}>
-                <View style={styles.gateHeader}>
-                  <View
-                    style={[
-                      styles.gateIconBox,
-                      { backgroundColor: isOpen ? COLORS.warningLight : COLORS.cardSubtle },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isOpen ? 'lock-open' : 'lock-closed'}
-                      size={24}
-                      color={isOpen ? COLORS.white : COLORS.textPrimary}
-                    />
+              <View
+                style={[
+                  styles.gateCard,
+                  isWide && styles.gateCardWide,
+                  isOpen && styles.gateCardOpen,
+                ]}
+              >
+                <View>
+                  <View style={styles.gateHeader}>
+                    <View
+                      style={[
+                        styles.gateIconBox,
+                        { backgroundColor: isOpen ? COLORS.warningLight : COLORS.cardSubtle },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isOpen ? 'lock-open' : 'lock-closed'}
+                        size={24}
+                        color={isOpen ? COLORS.white : COLORS.textPrimary}
+                      />
+                    </View>
+
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.gateTitle}>
+                        {isOpen ? 'Cổng đang mở' : 'Cổng đã khóa'}
+                      </Text>
+                      <Text style={styles.gateSub}>
+                        {isOpen ? 'Nhấn nút bên dưới để khóa ngay' : 'Quẹt thẻ RFID hoặc nhấn để mở'}
+                      </Text>
+                    </View>
                   </View>
 
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.gateTitle}>
-                      {isOpen ? 'Cổng đang mở' : 'Cổng đã khóa'}
-                    </Text>
-                    <Text style={styles.gateSub}>
-                      {isOpen ? 'Nhấn nút bên dưới để khóa ngay' : 'Quẹt thẻ RFID hoặc nhấn để mở'}
-                    </Text>
+                  <View style={styles.gateMetaRow}>
+                    <View style={styles.gateMetaItem}>
+                      <Text style={styles.gateMetaLabel}>Chế độ</Text>
+                      <Text style={styles.gateMetaValue} numberOfLines={1}>
+                        {gateState.mode === 'Auto-Close' ? `Tự khóa ${selectedDelay}s` : 'Thủ công'}
+                      </Text>
+                    </View>
+                    <View style={styles.gateMetaDivider} />
+                    <View style={styles.gateMetaItem}>
+                      <Text style={styles.gateMetaLabel}>Cập nhật gần nhất</Text>
+                      <Text style={styles.gateMetaValue} numberOfLines={1}>
+                        {gateState.lastActionTime || '--'}
+                      </Text>
+                    </View>
                   </View>
                 </View>
 
@@ -92,14 +125,20 @@ export default function GateScreen({ onNavigateTab }) {
                   style={[styles.gateActionBtn, isOpen && styles.gateActionBtnClose]}
                   onPress={() => toggleGate(isOpen ? 'Đóng qua App' : 'Mở qua App')}
                   scaleTo={0.98}
+                  accessibilityRole="button"
+                  accessibilityLabel={isOpen ? 'Khóa cổng ngay' : 'Mở cổng ra vào'}
                 >
-                  <Ionicons name={isOpen ? 'lock-closed' : 'key-outline'} size={17} color={COLORS.white} />
+                  <Ionicons
+                    name={isOpen ? 'lock-closed' : 'key-outline'}
+                    size={17}
+                    color={COLORS.white}
+                  />
                   <Text style={styles.gateActionText}>{isOpen ? 'Khóa cổng' : 'Mở cổng'}</Text>
                 </ScalePressable>
               </View>
             </View>
 
-            {/* Cài đặt tự đóng & thông tin thẻ RFID */}
+            {/* Cột phải: Cài đặt tự đóng & thông tin thẻ RFID */}
             <View style={[styles.gridCol, isWide && { flex: 1 }]}>
               <View style={styles.card}>
                 <View style={styles.rowBetween}>
@@ -129,6 +168,9 @@ export default function GateScreen({ onNavigateTab }) {
                         style={[styles.delayChip, selectedDelay === sec && styles.delayChipActive]}
                         onPress={() => handleSelectDelay(sec)}
                         scaleTo={0.95}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: selectedDelay === sec }}
+                        accessibilityLabel={`Tự động đóng sau ${sec} giây`}
                       >
                         <Text
                           style={[
@@ -205,12 +247,24 @@ export default function GateScreen({ onNavigateTab }) {
             <Text style={styles.sectionTitle}>Nhật ký ra vào ({allLogs.length})</Text>
             <View style={styles.logActions}>
               {allLogs.length > 6 && (
-                <ScalePressable onPress={() => setShowAllLogs(!showAllLogs)} style={styles.textBtn}>
+                <ScalePressable
+                  onPress={() => setShowAllLogs(!showAllLogs)}
+                  style={styles.textBtn}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={showAllLogs ? 'Thu gọn nhật ký cổng' : 'Xem tất cả nhật ký cổng'}
+                >
                   <Text style={styles.textBtnLabel}>{showAllLogs ? 'Thu gọn' : 'Xem tất cả'}</Text>
                 </ScalePressable>
               )}
               {allLogs.length > 0 && (
-                <ScalePressable onPress={handleClearLogs} style={styles.deleteBtn}>
+                <ScalePressable
+                  onPress={handleClearLogs}
+                  style={styles.deleteBtn}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Xóa toàn bộ nhật ký cổng"
+                >
                   <Text style={styles.deleteBtnLabel}>Xóa</Text>
                 </ScalePressable>
               )}
@@ -224,10 +278,12 @@ export default function GateScreen({ onNavigateTab }) {
               </View>
             ) : (
               displayedLogs.map((log, idx) => {
-                const isLogOpen = log.action.includes('Mở');
+                // Kiểm tra kiểu chuỗi an toàn tránh lỗi runtime nếu log khôi phục bị thiếu trường action
+                const actionLabel = String(log?.action || 'Cập nhật cổng');
+                const isLogOpen = actionLabel.includes('Mở');
                 const isLast = idx === displayedLogs.length - 1;
                 return (
-                  <View key={log.id || idx} style={[styles.logRow, isLast && { borderBottomWidth: 0 }]}>
+                  <View key={log?.id || idx} style={[styles.logRow, isLast && { borderBottomWidth: 0 }]}>
                     <View
                       style={[
                         styles.logDot,
@@ -235,14 +291,14 @@ export default function GateScreen({ onNavigateTab }) {
                       ]}
                     />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.logAction}>{log.action}</Text>
+                      <Text style={styles.logAction}>{actionLabel}</Text>
                       <Text style={styles.logMethod}>
-                        {typeof log.method === 'string' ? log.method : 'Điều khiển qua App'}
+                        {typeof log?.method === 'string' ? log.method : 'Điều khiển qua App'}
                       </Text>
                     </View>
                     <View style={styles.logTimeWrap}>
-                      <Text style={styles.logTime}>{log.time}</Text>
-                      <Text style={styles.logDate}>{log.date || 'Hôm nay'}</Text>
+                      <Text style={styles.logTime}>{log?.time || '--'}</Text>
+                      <Text style={styles.logDate}>{log?.date || 'Hôm nay'}</Text>
                     </View>
                   </View>
                 );
@@ -281,7 +337,7 @@ const styles = StyleSheet.create({
   },
   topGridWide: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
     gap: 16,
   },
   gridCol: {
@@ -293,7 +349,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 20,
+    gap: 18,
     ...SHADOWS.small,
+  },
+  gateCardWide: {
+    flex: 1,
+    justifyContent: 'space-between',
   },
   gateCardOpen: {
     backgroundColor: COLORS.lightWarmBg,
@@ -303,7 +364,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    marginBottom: 18,
+    marginBottom: 16,
   },
   gateIconBox: {
     width: 50,
@@ -323,6 +384,34 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginTop: 2,
   },
+  gateMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.cardSubtle,
+    borderRadius: SIZES.radiusMd,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  gateMetaItem: {
+    flex: 1,
+  },
+  gateMetaDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: COLORS.border,
+    marginHorizontal: 12,
+  },
+  gateMetaLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.textMuted,
+    marginBottom: 2,
+  },
+  gateMetaValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
   gateActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -331,6 +420,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     borderRadius: SIZES.radiusMd,
     paddingVertical: 14,
+    minHeight: 48,
   },
   gateActionBtnClose: {
     backgroundColor: COLORS.danger,
@@ -372,10 +462,12 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.borderLight,
   },
   delayChip: {
-    paddingVertical: 8,
+    paddingVertical: 9,
+    minHeight: 36,
     borderRadius: SIZES.radiusSm,
     backgroundColor: COLORS.cardSubtle,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   delayChipActive: {
     backgroundColor: COLORS.primary,
@@ -438,8 +530,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   textBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: SIZES.radiusFull,
     backgroundColor: COLORS.cardBg,
     borderWidth: 1,
@@ -451,8 +545,10 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   deleteBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: SIZES.radiusFull,
     backgroundColor: COLORS.dangerMuted,
   },

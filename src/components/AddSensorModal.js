@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Modal,
+  Pressable,
   TextInput,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
@@ -15,17 +17,50 @@ import { SENSOR_PRESETS } from '../constants/initialSensors';
 import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
+// Hàm chuyển chuỗi sang số an toàn, giữ nguyên giá trị 0 thay vì thay bằng giá trị mặc định
+const parseNumberSafe = (raw, fallback) => {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+/**
+ * Hộp thoại thêm cảm biến mở rộng:
+ * - Căn giữa dạng Dialog trên Desktop/Tablet (>= 768px) và Bottom Sheet trên Mobile.
+ * - Hỗ trợ bấm nền tối để đóng, tự reset biểu mẫu khi mở lại và báo lỗi trực tiếp khi thiếu tên.
+ */
 export default function AddSensorModal({ visible, onClose }) {
+  const { width } = useWindowDimensions();
+  const isCenteredDialog = width >= 768;
+
   const { addSensor } = useIoT();
 
-  const [selectedPreset, setSelectedPreset] = useState(SENSOR_PRESETS[0]);
-  const [name, setName] = useState(SENSOR_PRESETS[0].name);
+  const defaultPreset = SENSOR_PRESETS[0];
+  const [selectedPreset, setSelectedPreset] = useState(defaultPreset);
+  const [name, setName] = useState(defaultPreset.name);
   const [location, setLocation] = useState('Phòng khách');
-  const [unit, setUnit] = useState(SENSOR_PRESETS[0].unit);
-  const [min, setMin] = useState(String(SENSOR_PRESETS[0].min));
-  const [max, setMax] = useState(String(SENSOR_PRESETS[0].max));
-  const [warningThreshold, setWarningThreshold] = useState(String(SENSOR_PRESETS[0].warningThreshold));
-  const [dangerThreshold, setDangerThreshold] = useState(String(SENSOR_PRESETS[0].dangerThreshold));
+  const [unit, setUnit] = useState(defaultPreset.unit);
+  const [min, setMin] = useState(String(defaultPreset.min));
+  const [max, setMax] = useState(String(defaultPreset.max));
+  const [warningThreshold, setWarningThreshold] = useState(String(defaultPreset.warningThreshold));
+  const [dangerThreshold, setDangerThreshold] = useState(String(defaultPreset.dangerThreshold));
+  const [nameError, setNameError] = useState('');
+
+  // Đặt lại biểu mẫu sạch sẽ mỗi khi hộp thoại được mở lại
+  useEffect(() => {
+    if (visible) {
+      const initial = SENSOR_PRESETS[0];
+      setSelectedPreset(initial);
+      setName(initial.name);
+      setLocation('Phòng khách');
+      setUnit(initial.unit);
+      setMin(String(initial.min));
+      setMax(String(initial.max));
+      setWarningThreshold(String(initial.warningThreshold));
+      setDangerThreshold(String(initial.dangerThreshold));
+      setNameError('');
+    }
+  }, [visible]);
 
   const handleSelectPreset = (preset) => {
     setSelectedPreset(preset);
@@ -35,20 +70,34 @@ export default function AddSensorModal({ visible, onClose }) {
     setMax(String(preset.max));
     setWarningThreshold(String(preset.warningThreshold));
     setDangerThreshold(String(preset.dangerThreshold));
+    setNameError('');
   };
 
+  const handleNameChange = (text) => {
+    setName(text);
+    if (nameError && text.trim()) {
+      setNameError('');
+    }
+  };
+
+  const isSubmitDisabled = !name.trim();
+
   const handleSave = () => {
-    if (!name.trim()) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setNameError('Vui lòng nhập tên hiển thị cho cảm biến.');
+      return;
+    }
 
     addSensor({
       type: selectedPreset.type,
-      name: name.trim(),
+      name: trimmedName,
       location: location.trim() || 'Khu vực tự do',
-      unit: unit.trim() || '',
-      min: parseFloat(min) || 0,
-      max: parseFloat(max) || 100,
-      warningThreshold: parseFloat(warningThreshold) || 70,
-      dangerThreshold: parseFloat(dangerThreshold) || 90,
+      unit: unit.trim(),
+      min: parseNumberSafe(min, selectedPreset.min),
+      max: parseNumberSafe(max, selectedPreset.max),
+      warningThreshold: parseNumberSafe(warningThreshold, selectedPreset.warningThreshold),
+      dangerThreshold: parseNumberSafe(dangerThreshold, selectedPreset.dangerThreshold),
       icon: selectedPreset.icon,
       color: selectedPreset.color,
       description: selectedPreset.description,
@@ -58,33 +107,65 @@ export default function AddSensorModal({ visible, onClose }) {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType={isCenteredDialog ? 'fade' : 'slide'}
+      transparent
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={[styles.overlay, isCenteredDialog && styles.overlayCentered]}
       >
-        <View style={styles.sheet}>
+        {/* Lớp nền tối cho phép chạm bên ngoài để đóng nhanh hộp thoại */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Đóng hộp thoại thêm cảm biến"
+        />
+
+        <View style={[styles.sheet, isCenteredDialog && styles.sheetCentered]}>
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.title}>Thêm cảm biến mới</Text>
               <Text style={styles.subtitle}>Mở rộng thiết bị cho ngôi nhà</Text>
             </View>
-            <ScalePressable onPress={onClose} style={styles.closeBtn} scaleTo={0.9}>
+            <ScalePressable
+              onPress={onClose}
+              style={styles.closeBtn}
+              scaleTo={0.9}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng"
+            >
               <Ionicons name="close" size={20} color={COLORS.textSecondary} />
             </ScalePressable>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.scroll}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.label}>Loại cảm biến</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.presetsRow}>
-              {SENSOR_PRESETS.map((preset, index) => {
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.presetsRow}
+              contentContainerStyle={styles.presetsContent}
+            >
+              {SENSOR_PRESETS.map((preset) => {
                 const isSelected = selectedPreset.type === preset.type;
                 return (
                   <ScalePressable
-                    key={index}
+                    key={preset.type}
                     style={[styles.presetChip, isSelected && styles.presetChipActive]}
                     onPress={() => handleSelectPreset(preset)}
                     scaleTo={0.96}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={preset.name}
                   >
                     <Ionicons
                       name={preset.icon}
@@ -102,12 +183,13 @@ export default function AddSensorModal({ visible, onClose }) {
             <View style={styles.group}>
               <Text style={styles.label}>Tên hiển thị</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, nameError ? styles.inputError : null]}
                 value={name}
-                onChangeText={setName}
+                onChangeText={handleNameChange}
                 placeholder="VD: Cảm biến Khí Gas MQ-2"
                 placeholderTextColor={COLORS.textMuted}
               />
+              {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
             </View>
 
             <View style={styles.group}>
@@ -179,15 +261,20 @@ export default function AddSensorModal({ visible, onClose }) {
               style={styles.cancelBtn}
               onPress={onClose}
               scaleTo={0.97}
+              accessibilityRole="button"
+              accessibilityLabel="Hủy thêm cảm biến"
             >
               <Text style={styles.cancelText}>Hủy</Text>
             </ScalePressable>
 
             <ScalePressable
               containerStyle={{ flex: 2 }}
-              style={styles.submitBtn}
+              style={[styles.submitBtn, isSubmitDisabled && styles.submitBtnDisabled]}
               onPress={handleSave}
+              disabled={isSubmitDisabled}
               scaleTo={0.97}
+              accessibilityRole="button"
+              accessibilityLabel="Thêm thiết bị"
             >
               <Text style={styles.submitText}>Thêm thiết bị</Text>
             </ScalePressable>
@@ -204,6 +291,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.overlay,
     justifyContent: 'flex-end',
   },
+  overlayCentered: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
   sheet: {
     width: '100%',
     maxWidth: SIZES.mobileMaxWidth,
@@ -216,6 +308,13 @@ const styles = StyleSheet.create({
     paddingBottom: Platform.OS === 'ios' ? 32 : 18,
     maxHeight: '88%',
     ...SHADOWS.large,
+  },
+  sheetCentered: {
+    borderRadius: SIZES.radiusXl,
+    paddingTop: 22,
+    paddingHorizontal: 22,
+    paddingBottom: 22,
+    maxHeight: '85%',
   },
   header: {
     flexDirection: 'row',
@@ -237,9 +336,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.cardSubtle,
     alignItems: 'center',
     justifyContent: 'center',
@@ -251,12 +350,16 @@ const styles = StyleSheet.create({
     marginTop: 6,
     marginBottom: 14,
   },
+  presetsContent: {
+    paddingRight: 16,
+  },
   presetChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
+    minHeight: 36,
     borderRadius: SIZES.radiusFull,
     backgroundColor: COLORS.cardSubtle,
     marginRight: 8,
@@ -291,6 +394,15 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: COLORS.textPrimary,
   },
+  inputError: {
+    borderColor: COLORS.danger,
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.danger,
+    marginTop: 4,
+    fontWeight: '500',
+  },
   rowTwo: {
     flexDirection: 'row',
     gap: 10,
@@ -307,6 +419,8 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radiusMd,
     backgroundColor: COLORS.cardSubtle,
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
   },
   cancelText: {
     fontSize: 13.5,
@@ -318,6 +432,11 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radiusMd,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+  },
+  submitBtnDisabled: {
+    opacity: 0.45,
   },
   submitText: {
     fontSize: 13.5,

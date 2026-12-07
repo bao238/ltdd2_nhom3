@@ -1,33 +1,45 @@
 import React from 'react';
-import { View, Text, StyleSheet, useWindowDimensions, Platform } from 'react-native';
+import { View, Text, StyleSheet, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
 /**
- * Thanh tiêu đề tối giản: không gian thoáng, thông tin gọn, không lặp nút giữa Mobile & Desktop.
+ * Thanh tiêu đề tối giản, căn thẳng mép trái/phải pixel-perfect với nội dung thẻ bên dưới.
+ * - Padding ngang đặt ở lớp container ngoài để vùng maxWidth trùng khớp 100% với pageInner.
+ * - Đồng bộ trạng thái kết nối với Sidebar và cho phép bấm vào chip kết nối trên Mobile để mở Cài đặt.
  */
-function Header({ title, subtitle, onOpenAlerts, rightSlot }) {
+function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
   const { width } = useWindowDimensions();
-  const isWide = Platform.OS === 'web' && width >= 860;
+  const isWide = width >= 860;
 
   const { isHardwareConnected, connectionSource, lastSyncLatencyMs, alerts } = useIoT();
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;
 
+  // Đồng bộ nhãn trạng thái với thanh điều hướng bên trái trên Desktop
   const statusLabel = isHardwareConnected
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
-      ? `LAN ${lastSyncLatencyMs}ms`
+      ? `LAN • ${lastSyncLatencyMs}ms`
       : 'Trực tuyến'
     : connectionSource === 'Mô phỏng'
     ? 'Mô phỏng'
-    : 'Ngoại tuyến';
+    : 'Chờ kết nối';
 
   const statusColor = isHardwareConnected
     ? COLORS.success
     : connectionSource === 'Mô phỏng'
     ? COLORS.warning
     : COLORS.textMuted;
+
+  const statusChipContent = (
+    <>
+      <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+      <Text style={styles.statusText} numberOfLines={1}>
+        {statusLabel}
+      </Text>
+    </>
+  );
 
   return (
     <View style={[styles.container, isWide && styles.containerWide]}>
@@ -46,24 +58,33 @@ function Header({ title, subtitle, onOpenAlerts, rightSlot }) {
         <View style={styles.actionsRow}>
           {rightSlot}
 
-          {/* Chấm trạng thái kết nối gọn gàng cho Mobile (Desktop hiển thị ở Sidebar) */}
-          {!isWide && (
-            <View style={styles.statusChip}>
-              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-              <Text style={styles.statusText} numberOfLines={1}>
-                {statusLabel}
-              </Text>
-            </View>
-          )}
+          {/* Chip trạng thái kết nối gọn gàng cho Mobile (Desktop hiển thị ở cuối Sidebar) */}
+          {!isWide &&
+            (onOpenSettings ? (
+              <ScalePressable
+                style={styles.statusChip}
+                onPress={onOpenSettings}
+                scaleTo={0.95}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                accessibilityRole="button"
+                accessibilityLabel={`Trạng thái kết nối: ${statusLabel}. Nhấn để mở cài đặt`}
+              >
+                {statusChipContent}
+              </ScalePressable>
+            ) : (
+              <View style={styles.statusChip}>{statusChipContent}</View>
+            ))}
 
           {onOpenAlerts && (
             <ScalePressable
               style={styles.iconBtn}
               onPress={onOpenAlerts}
               scaleTo={0.92}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityRole="button"
               accessibilityLabel="Mở thông báo"
             >
-              <Ionicons name="notifications-outline" size={18} color={COLORS.textPrimary} />
+              <Ionicons name="notifications-outline" size={19} color={COLORS.textPrimary} />
               {unreadAlerts > 0 && <View style={styles.unreadDot} />}
             </ScalePressable>
           )}
@@ -76,12 +97,14 @@ function Header({ title, subtitle, onOpenAlerts, rightSlot }) {
 export default React.memo(Header);
 
 const styles = StyleSheet.create({
+  // Đặt paddingHorizontal ở vỏ ngoài để khớp chính xác 100% với ScrollView của các màn hình
   container: {
     width: '100%',
     backgroundColor: COLORS.background,
+    paddingHorizontal: SIZES.lg,
   },
   containerWide: {
-    backgroundColor: COLORS.background,
+    paddingHorizontal: 32,
   },
   innerContainer: {
     width: '100%',
@@ -90,13 +113,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: SIZES.lg,
     paddingTop: 14,
     paddingBottom: 8,
     gap: 12,
   },
   innerContainerWide: {
-    paddingHorizontal: 32,
     paddingTop: 28,
     paddingBottom: 10,
   },
@@ -133,7 +154,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
+    minHeight: 34,
     borderRadius: SIZES.radiusFull,
   },
   statusDot: {
@@ -142,14 +164,14 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
   },
   statusText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: COLORS.cardBg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -159,8 +181,8 @@ const styles = StyleSheet.create({
   },
   unreadDot: {
     position: 'absolute',
-    top: 8,
-    right: 9,
+    top: 9,
+    right: 10,
     width: 7,
     height: 7,
     borderRadius: 3.5,

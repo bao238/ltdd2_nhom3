@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,7 +6,6 @@ import {
   ScrollView,
   RefreshControl,
   useWindowDimensions,
-  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
@@ -19,8 +18,11 @@ import ToggleSwitch from '../components/ToggleSwitch';
 
 export default function DashboardScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
-  const isWide = Platform.OS === 'web' && width >= 860;
-  const isExtraWide = Platform.OS === 'web' && width >= 1080;
+  // Phân tầng ngưỡng đáp ứng rõ ràng: Tablet/Desktop >= 860, Summary ngang >= 960, 3 cột LED >= 1060, 4 cột An ninh >= 1080
+  const isWide = width >= 860;
+  const isSummaryWide = width >= 960;
+  const isLedThreeCol = width >= 1060;
+  const isExtraWide = width >= 1080;
 
   const {
     sensors,
@@ -31,17 +33,38 @@ export default function DashboardScreen({ onNavigateTab }) {
     updateGateMode,
     sensorLeds,
     rfidInfo,
+    isHardwareConnected,
+    isSimulating,
+    refreshNow,
+    removeSensor,
   } = useIoT();
 
   const [refreshing, setRefreshing] = useState(false);
   const [activeScene, setActiveScene] = useState(null);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 450);
-  };
+  const handleOpenAlerts = useCallback(() => {
+    if (onNavigateTab) onNavigateTab('Alerts');
+  }, [onNavigateTab]);
 
-  // Kịch bản nhà thông minh 1 chạm điều phối đồng bộ cổng và cả 3 đèn LED
+  const handleOpenSettings = useCallback(() => {
+    if (onNavigateTab) onNavigateTab('Settings');
+  }, [onNavigateTab]);
+
+  // Kéo để làm mới kích hoạt đồng bộ thực tế từ IoTContext (có fallback mượt nếu chưa có)
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (typeof refreshNow === 'function') {
+        await refreshNow();
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshNow]);
+
+  // Kịch bản nhà thông minh 1 chạm điều phối đồng bộ cổng và hệ thống đèn LED
   const applyScene = (sceneKey) => {
     setActiveScene(sceneKey);
     if (sceneKey === 'home') {
@@ -65,22 +88,8 @@ export default function DashboardScreen({ onNavigateTab }) {
   const motionSensor = sensors.find(s => s.type === SENSOR_TYPES.MOTION || s.id === 'sensor_motion');
   const soundSensor = sensors.find(s => s.type === SENSOR_TYPES.SOUND || s.id === 'sensor_sound');
 
-  // Danh sách cảm biến mở rộng do người dùng tự thêm
-  const extraCustomSensors = sensors.filter(
-    s =>
-      s.type !== SENSOR_TYPES.TEMPERATURE &&
-      s.type !== SENSOR_TYPES.HUMIDITY &&
-      s.type !== SENSOR_TYPES.GATE &&
-      s.type !== SENSOR_TYPES.WATER &&
-      s.type !== SENSOR_TYPES.FLAME &&
-      s.type !== SENSOR_TYPES.MOTION &&
-      s.type !== SENSOR_TYPES.SOUND &&
-      s.id !== 'sensor_flame' &&
-      s.id !== 'sensor_motion' &&
-      s.id !== 'sensor_sound' &&
-      s.id !== 'sensor_water' &&
-      s.id !== 'sensor_rain'
-  );
+  // Lọc chính xác mọi cảm biến mở rộng do người dùng tự thêm (bao gồm cả PIR tùy chỉnh)
+  const extraCustomSensors = sensors.filter(s => Boolean(s.isCustom));
 
   const tempVal = tempSensor ? tempSensor.value : '--';
   const humVal = humSensor ? humSensor.value : '--';
@@ -97,7 +106,31 @@ export default function DashboardScreen({ onNavigateTab }) {
   const isLed3On = Boolean(sensorLeds?.flame || isFire);
 
   const activeLedCount = [isLed1On, isLed2On, isLed3On].filter(Boolean).length;
-  const anyLedOn = activeLedCount > 0;
+  // Tính trạng thái nút Bật/Tắt tất cả chỉ dựa trên các đèn đang điều khiển thủ công được (tránh kẹt khi báo cháy)
+  const anyControllableLedOn = isLed1On || isLed2On || (!isFire && isLed3On);
+
+  // Xóa trạng thái ngữ cảnh đang chọn khi người dùng thao tác thủ công lên từng thiết bị
+  const handleManualLedToggle = (ledKey, next) => {
+    setActiveScene(null);
+    toggleLed(ledKey, next);
+  };
+
+  const handleManualGateToggle = (next) => {
+    setActiveScene(null);
+    toggleGate('Điều khiển từ Trang chủ', next);
+  };
+
+  const handleMasterLedToggle = () => {
+    setActiveScene(null);
+    const target = !anyControllableLedOn;
+    if (isFire) {
+      // Khi đang báo cháy, giữ nguyên khóa an toàn của Đèn 3 và chỉ bật/tắt Đèn 1 + Đèn 2
+      toggleLed('sound', target);
+      toggleLed('pir', target);
+    } else {
+      setAllLeds(target);
+    }
+  };
 
   // Cấu hình 3 đèn LED với 3 công tắc bật/tắt độc lập
   const ledSwitches = [
@@ -106,36 +139,48 @@ export default function DashboardScreen({ onNavigateTab }) {
       tag: 'Đèn 1',
       title: 'Đèn Phòng Khách',
       isOn: isLed1On,
+      disabled: false,
       statusText: isLed1On ? 'Đang bật' : 'Đang tắt',
       hintText: 'Vỗ tay 1/2 cái hoặc gạt công tắc',
+      mobileHintText: 'Vỗ tay 1/2 cái',
       icon: isLed1On ? 'bulb' : 'bulb-outline',
       activeColor: COLORS.warningLight,
       isDanger: false,
-      onToggle: (next) => toggleLed('sound', next),
+      onToggle: (next) => handleManualLedToggle('sound', next),
     },
     {
       key: 'pir',
       tag: 'Đèn 2',
       title: 'Đèn Lối Đi',
       isOn: isLed2On,
-      statusText: isMotionActive ? 'Có người • Đang bật' : isLed2On ? 'Đang bật' : 'Đang tắt',
+      disabled: false,
+      statusText: isLed2On
+        ? isMotionActive
+          ? 'Có người • Đang bật'
+          : 'Đang bật'
+        : isMotionActive
+        ? 'Đang tắt • Có người'
+        : 'Đang tắt',
       hintText: 'Tự sáng 10s khi có chuyển động',
+      mobileHintText: 'Tự sáng 10s khi có người',
       icon: isLed2On ? 'bulb' : 'bulb-outline',
       activeColor: COLORS.warningLight,
       isDanger: false,
-      onToggle: (next) => toggleLed('pir', next),
+      onToggle: (next) => handleManualLedToggle('pir', next),
     },
     {
       key: 'flame',
       tag: 'Đèn 3',
       title: 'Đèn Cảnh Báo',
       isOn: isLed3On,
+      disabled: isFire,
       statusText: isFire ? 'Báo cháy • Đang nháy' : isLed3On ? 'Đang bật' : 'Đang tắt',
-      hintText: isFire ? 'Cảm biến lửa đang kích hoạt' : 'Đèn phụ • Tự nháy khi có lửa',
+      hintText: isFire ? 'Khóa tự động khi có lửa' : 'Đèn phụ • Tự nháy khi có lửa',
+      mobileHintText: isFire ? 'Khóa tự động khi có lửa' : 'Tự nháy khi có lửa',
       icon: isFire ? 'flame' : isLed3On ? 'bulb' : 'bulb-outline',
       activeColor: isFire ? COLORS.dangerLight : COLORS.warningLight,
       isDanger: isFire,
-      onToggle: (next) => toggleLed('flame', next),
+      onToggle: (next) => handleManualLedToggle('flame', next),
     },
   ];
 
@@ -151,12 +196,15 @@ export default function DashboardScreen({ onNavigateTab }) {
     ? 'Cảnh báo cháy khẩn cấp!'
     : `${activeLedCount}/3 đèn đang bật • ${gateState.isOpen ? 'Cổng mở' : 'Cổng khóa'}`;
 
+  const showOfflineNotice = !isHardwareConnected && !isSimulating;
+
   return (
     <View style={styles.container}>
       <Header
         title="Nhà của tôi"
         subtitle={headerSubtitle}
-        onOpenAlerts={() => onNavigateTab && onNavigateTab('Alerts')}
+        onOpenAlerts={handleOpenAlerts}
+        onOpenSettings={handleOpenSettings}
       />
 
       <ScrollView
@@ -167,27 +215,57 @@ export default function DashboardScreen({ onNavigateTab }) {
         }
       >
         <View style={styles.pageInner}>
+          {/* Thanh thông báo ngoại tuyến nhẹ nhàng để người dùng phân biệt dữ liệu mặc định và dữ liệu sống */}
+          {showOfflineNotice && (
+            <ScalePressable
+              style={styles.offlineBar}
+              onPress={handleOpenSettings}
+              scaleTo={0.99}
+              accessibilityRole="button"
+              accessibilityLabel="Chưa kết nối ESP32. Nhấn để mở cài đặt kết nối"
+            >
+              <View style={styles.offlineLeft}>
+                <View style={styles.offlineDot} />
+                <Text style={styles.offlineText} numberOfLines={1}>
+                  Chưa kết nối ESP32 — đang hiển thị dữ liệu mặc định
+                </Text>
+              </View>
+              <View style={styles.offlineAction}>
+                <Text style={styles.offlineActionText}>Cài đặt</Text>
+                <Ionicons name="chevron-forward" size={13} color={COLORS.textSecondary} />
+              </View>
+            </ScalePressable>
+          )}
+
           {/* Banner cảnh báo cháy chỉ xuất hiện khi thực sự phát hiện lửa */}
           {isFire && (
-            <View style={styles.fireAlertBanner}>
+            <View
+              style={styles.fireAlertBanner}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+            >
               <View style={styles.fireIconWrap}>
                 <Ionicons name="flame" size={18} color={COLORS.white} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.fireAlertTitle}>Phát hiện lửa khẩn cấp</Text>
-                <Text style={styles.fireAlertSub}>Đèn cảnh báo và còi báo động đang hoạt động.</Text>
+                <Text style={styles.fireAlertSub}>
+                  Đèn cảnh báo đã tự khóa và còi báo động đang hoạt động.
+                </Text>
               </View>
             </View>
           )}
 
           {/* 1. KHỐI TỔNG QUAN MÔI TRƯỜNG & NGỮ CẢNH 1 CHẠM (TỐI GIẢN, SÁNG SẠCH) */}
-          <View style={[styles.summaryCard, isWide && styles.summaryCardWide]}>
+          <View style={[styles.summaryCard, isSummaryWide && styles.summaryCardWide]}>
             {/* Môi trường trong nhà */}
             <ScalePressable
-              containerStyle={isWide ? { flex: 1.15 } : undefined}
+              containerStyle={isSummaryWide ? { flex: 1.15 } : undefined}
               style={styles.climateSection}
               onPress={() => onNavigateTab && onNavigateTab('History')}
               scaleTo={0.99}
+              accessibilityRole="button"
+              accessibilityLabel={`Nhiệt độ ${tempVal} độ C, Độ ẩm ${humVal} phần trăm. Xem biểu đồ thống kê`}
             >
               <View style={styles.climateHeader}>
                 <View style={styles.safetyPill}>
@@ -227,10 +305,10 @@ export default function DashboardScreen({ onNavigateTab }) {
               </View>
             </ScalePressable>
 
-            <View style={isWide ? styles.summaryDividerVert : styles.summaryDividerHoriz} />
+            <View style={isSummaryWide ? styles.summaryDividerVert : styles.summaryDividerHoriz} />
 
             {/* 3 nút Ngữ cảnh nhanh */}
-            <View style={[styles.scenesSection, isWide && { flex: 1 }]}>
+            <View style={[styles.scenesSection, isSummaryWide && { flex: 1 }]}>
               <Text style={styles.scenesHeading}>Ngữ cảnh nhanh</Text>
               <View style={styles.scenesRow}>
                 {scenes.map(scene => {
@@ -242,6 +320,9 @@ export default function DashboardScreen({ onNavigateTab }) {
                       style={[styles.sceneBtn, isSelected && styles.sceneBtnActive]}
                       onPress={() => applyScene(scene.key)}
                       scaleTo={0.96}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`Ngữ cảnh ${scene.label}`}
                     >
                       <Ionicons
                         name={isSelected ? scene.activeIcon : scene.icon}
@@ -271,22 +352,25 @@ export default function DashboardScreen({ onNavigateTab }) {
             </View>
 
             <ScalePressable
-              style={[styles.masterLedBtn, anyLedOn && styles.masterLedBtnActive]}
-              onPress={() => setAllLeds(!anyLedOn)}
+              style={[styles.masterLedBtn, anyControllableLedOn && styles.masterLedBtnActive]}
+              onPress={handleMasterLedToggle}
               scaleTo={0.95}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={anyControllableLedOn ? 'Tắt tất cả đèn' : 'Bật tất cả đèn'}
             >
               <Ionicons
-                name={anyLedOn ? 'power' : 'sunny-outline'}
+                name={anyControllableLedOn ? 'power' : 'sunny-outline'}
                 size={13}
-                color={anyLedOn ? COLORS.textPrimary : COLORS.textSecondary}
+                color={anyControllableLedOn ? COLORS.textPrimary : COLORS.textSecondary}
               />
-              <Text style={[styles.masterLedText, anyLedOn && styles.masterLedTextActive]}>
-                {anyLedOn ? 'Tắt tất cả' : 'Bật tất cả'}
+              <Text style={[styles.masterLedText, anyControllableLedOn && styles.masterLedTextActive]}>
+                {anyControllableLedOn ? 'Tắt tất cả' : 'Bật tất cả'}
               </Text>
             </ScalePressable>
           </View>
 
-          <View style={[styles.ledGrid, isWide && styles.ledGridWide]}>
+          <View style={[styles.ledGrid, isLedThreeCol && styles.ledGridWide]}>
             {ledSwitches.map(led => {
               const cardOnStyle = led.isDanger ? styles.ledCardDanger : styles.ledCardOn;
               const iconBgStyle = led.isOn
@@ -298,18 +382,22 @@ export default function DashboardScreen({ onNavigateTab }) {
               return (
                 <ScalePressable
                   key={led.key}
-                  containerStyle={isWide ? { flex: 1 } : undefined}
+                  containerStyle={isLedThreeCol ? { flex: 1 } : undefined}
                   style={[
                     styles.ledCard,
-                    !isWide && styles.ledCardMobile,
+                    !isLedThreeCol && styles.ledCardMobile,
                     led.isOn && cardOnStyle,
+                    led.disabled && styles.ledCardDisabled,
                   ]}
                   onPress={() => led.onToggle(!led.isOn)}
+                  disabled={led.disabled}
                   scaleTo={0.98}
-                  accessibilityLabel={`Công tắc ${led.title}`}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: led.isOn, disabled: led.disabled }}
+                  accessibilityLabel={`${led.title} (${led.tag}), ${led.statusText}`}
                 >
-                  {isWide ? (
-                    // Giao diện thẻ vuông gọn gàng trên Desktop Web (3 cột cân xứng)
+                  {isLedThreeCol ? (
+                    // Giao diện thẻ vuông 3 cột cân xứng trên Desktop rộng (>= 1060px)
                     <>
                       <View style={styles.ledTopRow}>
                         <View style={[styles.ledIconBox, iconBgStyle]}>
@@ -322,9 +410,9 @@ export default function DashboardScreen({ onNavigateTab }) {
 
                         <ToggleSwitch
                           value={led.isOn}
-                          onValueChange={led.onToggle}
                           activeColor={led.activeColor}
-                          accessibilityLabel={`Bật tắt ${led.title}`}
+                          disabled={led.disabled}
+                          nonInteractive={true}
                         />
                       </View>
 
@@ -353,7 +441,7 @@ export default function DashboardScreen({ onNavigateTab }) {
                       </View>
                     </>
                   ) : (
-                    // Giao diện hàng công tắc ngang chuẩn Mobile Smart Home (dễ bấm 1 tay)
+                    // Giao diện hàng công tắc ngang cho Mobile & Desktop hẹp (< 1060px), chia 2 dòng phụ gọn gàng không cắt chữ
                     <>
                       <View style={[styles.ledIconBox, iconBgStyle]}>
                         <Ionicons
@@ -380,15 +468,18 @@ export default function DashboardScreen({ onNavigateTab }) {
                           ]}
                           numberOfLines={1}
                         >
-                          {led.statusText} • {led.hintText}
+                          {led.statusText}
+                        </Text>
+                        <Text style={styles.ledMobileHint} numberOfLines={1}>
+                          {led.mobileHintText}
                         </Text>
                       </View>
 
                       <ToggleSwitch
                         value={led.isOn}
-                        onValueChange={led.onToggle}
                         activeColor={led.activeColor}
-                        accessibilityLabel={`Bật tắt ${led.title}`}
+                        disabled={led.disabled}
+                        nonInteractive={true}
                       />
                     </>
                   )}
@@ -404,6 +495,9 @@ export default function DashboardScreen({ onNavigateTab }) {
               style={styles.sectionLinkBtn}
               onPress={() => onNavigateTab && onNavigateTab('Gate')}
               scaleTo={0.96}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Xem nhật ký cổng"
             >
               <Text style={styles.sectionLinkText}>Nhật ký cổng</Text>
               <Ionicons name="chevron-forward" size={14} color={COLORS.textSecondary} />
@@ -411,12 +505,15 @@ export default function DashboardScreen({ onNavigateTab }) {
           </View>
 
           <View style={styles.securityGrid}>
-            {/* Ô 1: Cổng ra vào có công tắc mở/khóa trực tiếp */}
+            {/* Ô 1: Cổng ra vào điều khiển trực tiếp với 1 nút tương tác duy nhất chuẩn WCAG */}
             <View style={[styles.securityCell, isExtraWide ? styles.cellQuarter : styles.cellHalf]}>
               <ScalePressable
                 style={[styles.tileCard, gateState.isOpen && styles.tileGateOpen]}
-                onPress={() => toggleGate('Điều khiển từ Trang chủ')}
+                onPress={() => handleManualGateToggle(!gateState.isOpen)}
                 scaleTo={0.97}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: gateState.isOpen }}
+                accessibilityLabel={`Cổng ra vào, ${gateState.isOpen ? 'Đang mở' : 'Đã khóa'}`}
               >
                 <View style={styles.tileTopRow}>
                   <View
@@ -437,9 +534,8 @@ export default function DashboardScreen({ onNavigateTab }) {
                   <ToggleSwitch
                     size="sm"
                     value={gateState.isOpen}
-                    onValueChange={(next) => toggleGate('Điều khiển từ Trang chủ', next)}
                     activeColor={COLORS.warningLight}
-                    accessibilityLabel="Đóng mở cổng ra vào"
+                    nonInteractive={true}
                   />
                 </View>
 
@@ -611,7 +707,7 @@ export default function DashboardScreen({ onNavigateTab }) {
               <View style={[styles.extraGrid, isWide && styles.extraGridWide]}>
                 {extraCustomSensors.map(sensor => (
                   <View key={sensor.id} style={isWide ? styles.extraItemWide : undefined}>
-                    <GenericSensorCard sensor={sensor} />
+                    <GenericSensorCard sensor={sensor} onRemove={removeSensor} />
                   </View>
                 ))}
               </View>
@@ -642,6 +738,48 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: SIZES.contentMaxWidth,
     alignSelf: 'center',
+  },
+  // Thanh báo ngoại tuyến tối giản 1 dòng
+  offlineBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: COLORS.cardBg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.radiusMd,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  offlineLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  offlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.textMuted,
+  },
+  offlineText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: COLORS.textSecondary,
+  },
+  offlineAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  offlineActionText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.textPrimary,
   },
   // Báo cháy khẩn cấp
   fireAlertBanner: {
@@ -837,8 +975,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.cardBg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    minHeight: 34,
     borderRadius: SIZES.radiusFull,
   },
   masterLedBtnActive: {
@@ -857,6 +996,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+    minHeight: 32,
   },
   sectionLinkText: {
     fontSize: 13,
@@ -877,7 +1017,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 18,
-    minHeight: 146,
+    minHeight: 148,
     justifyContent: 'space-between',
     ...SHADOWS.small,
   },
@@ -885,7 +1025,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 13,
-    minHeight: 74,
+    minHeight: 82,
     paddingVertical: 14,
     paddingHorizontal: 15,
   },
@@ -896,6 +1036,9 @@ const styles = StyleSheet.create({
   ledCardDanger: {
     backgroundColor: COLORS.dangerMuted,
     borderColor: COLORS.dangerBorder,
+  },
+  ledCardDisabled: {
+    opacity: 0.92,
   },
   ledTopRow: {
     flexDirection: 'row',
@@ -916,6 +1059,7 @@ const styles = StyleSheet.create({
   ledBodyMobile: {
     flex: 1,
     gap: 2,
+    minWidth: 0,
   },
   ledNameRow: {
     flexDirection: 'row',
@@ -923,12 +1067,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   ledTitle: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: '700',
     color: COLORS.textPrimary,
     letterSpacing: -0.2,
   },
   ledTag: {
+    flexShrink: 0,
     fontSize: 11,
     fontWeight: '600',
     color: COLORS.textMuted,
@@ -942,6 +1088,10 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: COLORS.textMuted,
     marginTop: 1,
+  },
+  ledMobileHint: {
+    fontSize: 11.5,
+    color: COLORS.textMuted,
   },
   // Lưới 4 ô Cổng & Cảm biến cân xứng
   securityGrid: {
@@ -1038,15 +1188,17 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 2,
   },
+  // Lưới 2 cột cân xứng cho thiết bị mở rộng dùng kỹ thuật margin âm tránh rớt dòng
   extraGrid: {
-    gap: 10,
+    gap: 0,
   },
   extraGridWide: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    marginHorizontal: -6,
   },
   extraItemWide: {
-    width: '48.8%',
+    width: '50%',
+    paddingHorizontal: 6,
   },
 });

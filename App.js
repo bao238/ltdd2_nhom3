@@ -22,7 +22,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 
 const VALID_TABS = ['Dashboard', 'Gate', 'History', 'Alerts', 'Settings'];
 
-// Đọc tab ban đầu từ URL hash trên Web để giữ nguyên màn hình khi tải lại trang
+// Đọc tab ban đầu từ URL hash trên Web để giữ nguyên màn hình khi tải lại hoặc điều hướng Back/Forward
 const getInitialTab = () => {
   if (Platform.OS !== 'web' || typeof window === 'undefined') return 'Dashboard';
   const hash = window.location.hash.replace('#', '').toLowerCase();
@@ -42,9 +42,10 @@ function MainApp() {
     lastSyncLatencyMs,
   } = useIoT();
 
-  const isWideLayout = Platform.OS === 'web' && width >= 860;
+  // Kích hoạt bố cục thanh bên cho cả Desktop Web và Tablet có chiều rộng >= 860px
+  const isWideLayout = width >= 860;
 
-  // Tối ưu kiểu chữ hệ thống và cuộn trang mượt mà trên Web
+  // Tối ưu kiểu chữ hệ thống, cuộn trang, focus bàn phím và hiệu ứng chuyển mượt trên Web
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
     const styleId = 'smart-home-minimal-web-polish';
@@ -72,6 +73,19 @@ function MainApp() {
         -webkit-tap-highlight-color: transparent;
         box-sizing: border-box;
       }
+      [tabindex="0"], button, [role="button"], [role="switch"], [role="tab"] {
+        transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+      }
+      [tabindex="0"]:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      [role="button"]:focus-visible,
+      [role="switch"]:focus-visible,
+      [role="tab"]:focus-visible {
+        outline: 2px solid ${COLORS.borderFocus};
+        outline-offset: 2px;
+      }
       ::-webkit-scrollbar {
         width: 6px;
         height: 6px;
@@ -89,19 +103,24 @@ function MainApp() {
   // Đồng bộ URL hash khi bấm nút Back/Forward trên trình duyệt
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const handleHashChange = () => {
+    const handleLocationSync = () => {
       setActiveTab(getInitialTab());
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', handleLocationSync);
+    window.addEventListener('popstate', handleLocationSync);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationSync);
+      window.removeEventListener('popstate', handleLocationSync);
+    };
   }, []);
 
+  // Ghi nhận lịch sử trình duyệt bằng pushState để nút Back/Forward chuyển qua lại các tab
   const handleSelectTab = useCallback((tabKey) => {
     setActiveTab(tabKey);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const targetHash = `#${tabKey.toLowerCase()}`;
       if (window.location.hash !== targetHash) {
-        window.history.replaceState(null, '', targetHash);
+        window.history.pushState(null, '', targetHash);
       }
     }
   }, []);
@@ -128,12 +147,13 @@ function MainApp() {
     { key: 'Settings', label: 'Cài đặt', icon: 'options-outline', activeIcon: 'options' },
   ];
 
+  // Thống nhất nhãn trạng thái kết nối giữa Sidebar và Mobile Header
   const statusText = isHardwareConnected
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
       ? `LAN • ${lastSyncLatencyMs}ms`
       : 'Trực tuyến'
     : connectionSource === 'Mô phỏng'
-    ? 'Chế độ mô phỏng'
+    ? 'Mô phỏng'
     : 'Chờ kết nối';
 
   const statusDotColor = isHardwareConnected
@@ -147,7 +167,7 @@ function MainApp() {
       <StatusBar style="dark" backgroundColor={COLORS.background} />
 
       <View style={[styles.rootLayout, isWideLayout && styles.rootLayoutWide]}>
-        {/* Thanh điều hướng bên trái tối giản dành cho Desktop Web */}
+        {/* Thanh điều hướng bên trái tối giản dành cho Desktop & Tablet */}
         {isWideLayout && (
           <View style={styles.sidebar}>
             <View>
@@ -161,7 +181,7 @@ function MainApp() {
                 </View>
               </View>
 
-              <View style={styles.navList}>
+              <View style={styles.navList} accessibilityRole="tablist">
                 {tabs.map(tab => {
                   const isActive = activeTab === tab.key;
                   return (
@@ -170,6 +190,9 @@ function MainApp() {
                       style={[styles.navItem, isActive && styles.navItemActive]}
                       onPress={() => handleSelectTab(tab.key)}
                       scaleTo={0.98}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: isActive }}
+                      accessibilityLabel={tab.label}
                     >
                       <Ionicons
                         name={isActive ? tab.activeIcon : tab.icon}
@@ -193,13 +216,20 @@ function MainApp() {
               </View>
             </View>
 
-            {/* Chỉ báo kết nối tối giản ở cuối thanh điều hướng */}
-            <View style={styles.sidebarFooter}>
+            {/* Chỉ báo kết nối tối giản có thể chạm nhanh để mở Cài đặt mạng */}
+            <ScalePressable
+              style={styles.sidebarFooter}
+              onPress={() => handleSelectTab('Settings')}
+              scaleTo={0.97}
+              accessibilityRole="button"
+              accessibilityLabel={`Trạng thái kết nối: ${statusText}. Nhấn để mở cài đặt`}
+            >
               <View style={[styles.connDot, { backgroundColor: statusDotColor }]} />
               <Text style={styles.connText} numberOfLines={1}>
                 {statusText}
               </Text>
-            </View>
+              <Ionicons name="chevron-forward" size={13} color={COLORS.textMuted} />
+            </ScalePressable>
           </View>
         )}
 
@@ -215,7 +245,7 @@ function MainApp() {
 
           {/* Thanh Tab dưới đáy tối giản cho Mobile */}
           {!isWideLayout && (
-            <View style={styles.tabBar}>
+            <View style={styles.tabBar} accessibilityRole="tablist">
               <View style={styles.tabBarInner}>
                 {tabs.map(tab => {
                   const isActive = activeTab === tab.key;
@@ -226,6 +256,9 @@ function MainApp() {
                       style={styles.tabItem}
                       onPress={() => handleSelectTab(tab.key)}
                       scaleTo={0.93}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: isActive }}
+                      accessibilityLabel={tab.label}
                     >
                       <View style={styles.tabIconWrap}>
                         <Ionicons
@@ -281,7 +314,7 @@ const styles = StyleSheet.create({
   rootLayoutWide: {
     flexDirection: 'row',
   },
-  // Desktop Sidebar tối giản
+  // Desktop & Tablet Sidebar tối giản
   sidebar: {
     width: 224,
     backgroundColor: COLORS.cardBg,
@@ -324,9 +357,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 12,
     borderRadius: 12,
+    minHeight: 42,
   },
   navItemActive: {
     backgroundColor: COLORS.cardSubtle,
@@ -365,6 +399,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
+    minHeight: 40,
     borderRadius: 12,
     backgroundColor: COLORS.cardSubtle,
   },
@@ -374,6 +409,7 @@ const styles = StyleSheet.create({
     borderRadius: 3.5,
   },
   connText: {
+    flex: 1,
     fontSize: 12.5,
     fontWeight: '600',
     color: COLORS.textSecondary,
@@ -392,8 +428,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.cardBg,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === 'ios' ? 22 : 10,
+    paddingTop: 6,
+    paddingBottom: Platform.OS === 'ios' ? 20 : 10,
   },
   tabBarInner: {
     flexDirection: 'row',
@@ -406,6 +442,7 @@ const styles = StyleSheet.create({
   tabItem: {
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 44,
     gap: 3,
   },
   tabIconWrap: {
@@ -417,7 +454,7 @@ const styles = StyleSheet.create({
   },
   tabLabel: {
     fontSize: 10.5,
-    fontWeight: '500',
+    fontWeight: '600',
     color: COLORS.textMuted,
   },
   tabLabelActive: {

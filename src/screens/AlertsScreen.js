@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Platform, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SIZES, SHADOWS } from '../constants/theme';
@@ -6,12 +6,16 @@ import { useIoT } from '../context/IoTContext';
 import Header from '../components/Header';
 import ScalePressable from '../components/ScalePressable';
 
-export default function AlertsScreen() {
+export default function AlertsScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
-  const isWide = Platform.OS === 'web' && width >= 860;
+  const isWide = width >= 860;
 
   const { alerts, clearAlerts, dismissAlert } = useIoT();
   const [filter, setFilter] = useState('all');
+
+  const handleOpenSettings = useCallback(() => {
+    if (onNavigateTab) onNavigateTab('Settings');
+  }, [onNavigateTab]);
 
   const dangerCount = alerts.filter(a => a.type === 'danger').length;
   const warningCount = alerts.filter(a => a.type === 'warning').length;
@@ -41,14 +45,28 @@ export default function AlertsScreen() {
     { key: 'info', label: `Hoạt động (${infoCount})` },
   ];
 
+  // Thông điệp trống phù hợp ngữ cảnh theo bộ lọc đang chọn
+  const emptySubtitle =
+    filter === 'all' || alerts.length === 0
+      ? 'Hệ thống nhà thông minh đang vận hành ổn định.'
+      : 'Không có thông báo nào thuộc nhóm lọc đang chọn.';
+
   return (
     <View style={styles.container}>
       <Header
         title="Thông báo"
         subtitle={dangerCount > 0 ? `${dangerCount} cảnh báo khẩn cấp` : 'Mọi thiết bị đang ổn định'}
+        onOpenSettings={handleOpenSettings}
         rightSlot={
           alerts.length > 0 ? (
-            <ScalePressable onPress={confirmClearAll} style={styles.clearAllBtn} scaleTo={0.95}>
+            <ScalePressable
+              onPress={confirmClearAll}
+              style={styles.clearAllBtn}
+              scaleTo={0.95}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Xóa toàn bộ thông báo"
+            >
               <Text style={styles.clearAllText}>Xóa hết</Text>
             </ScalePressable>
           ) : null
@@ -60,12 +78,13 @@ export default function AlertsScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.pageInner}>
-          {/* Thanh lọc tối giản */}
+          {/* Thanh lọc tối giản với khoảng đệm phải chống cắt chip trên màn hình nhỏ */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.filterScroll}
             contentContainerStyle={styles.filterRow}
+            accessibilityRole="tablist"
           >
             {filters.map(item => {
               const isSelected = filter === item.key;
@@ -75,6 +94,9 @@ export default function AlertsScreen() {
                   style={[styles.filterChip, isSelected && styles.filterChipActive]}
                   onPress={() => setFilter(item.key)}
                   scaleTo={0.96}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isSelected }}
+                  accessibilityLabel={item.label}
                 >
                   <Text style={[styles.filterText, isSelected && styles.filterTextActive]}>
                     {item.label}
@@ -88,7 +110,7 @@ export default function AlertsScreen() {
             <View style={styles.emptyCard}>
               <Ionicons name="checkmark-circle-outline" size={34} color={COLORS.success} />
               <Text style={styles.emptyTitle}>Không có thông báo</Text>
-              <Text style={styles.emptySub}>Hệ thống nhà thông minh đang vận hành ổn định.</Text>
+              <Text style={styles.emptySub}>{emptySubtitle}</Text>
             </View>
           ) : (
             <View style={styles.listCard}>
@@ -96,6 +118,7 @@ export default function AlertsScreen() {
                 const isDanger = alert.type === 'danger';
                 const isWarning = alert.type === 'warning';
                 const isLast = idx === filteredAlerts.length - 1;
+                const timeMeta = alert.date ? `${alert.time} • ${alert.date}` : alert.time;
 
                 return (
                   <View
@@ -120,7 +143,7 @@ export default function AlertsScreen() {
                         <Text style={styles.alertTitle} numberOfLines={2}>
                           {alert.title}
                         </Text>
-                        <Text style={styles.alertTime}>{alert.time}</Text>
+                        <Text style={styles.alertTime}>{timeMeta}</Text>
                       </View>
                       {alert.message ? <Text style={styles.alertMessage}>{alert.message}</Text> : null}
                     </View>
@@ -130,8 +153,10 @@ export default function AlertsScreen() {
                       style={styles.dismissBtn}
                       scaleTo={0.88}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Xóa thông báo ${alert.title}`}
                     >
-                      <Ionicons name="close" size={15} color={COLORS.textMuted} />
+                      <Ionicons name="close" size={16} color={COLORS.textMuted} />
                     </ScalePressable>
                   </View>
                 );
@@ -165,8 +190,10 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   clearAllBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: SIZES.radiusFull,
     backgroundColor: COLORS.cardBg,
     borderWidth: 1,
@@ -183,10 +210,13 @@ const styles = StyleSheet.create({
   filterRow: {
     flexDirection: 'row',
     gap: 8,
+    paddingRight: 16,
   },
   filterChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: 'center',
     borderRadius: SIZES.radiusFull,
     backgroundColor: COLORS.cardBg,
     borderWidth: 1,
@@ -272,9 +302,9 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   dismissBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },

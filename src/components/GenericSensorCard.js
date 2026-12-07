@@ -5,36 +5,87 @@ import { COLORS, SIZES, SHADOWS } from '../constants/theme';
 import { useIoT } from '../context/IoTContext';
 import ScalePressable from './ScalePressable';
 
+// Phân tích ngưỡng số an toàn, bảo toàn giá trị 0 thay vì bỏ qua do falsy
+const toValidNumber = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
 /**
  * Thẻ cảm biến mở rộng theo phong cách tối giản đồng bộ với Trang chủ.
+ * Hỗ trợ đúng cả cảm biến ngưỡng thuận (Gas: cao là nguy hiểm) và ngưỡng nghịch (Ánh sáng LDR: thấp là tối/nguy hiểm).
  */
-function GenericSensorCard({ sensor }) {
-  const { removeSensor } = useIoT();
+function GenericSensorCardInner({ sensor, onRemove }) {
   if (!sensor) return null;
 
-  const value = sensor.value;
-  const isWarning = sensor.warningThreshold && value >= sensor.warningThreshold;
-  const isDanger = sensor.dangerThreshold && value >= sensor.dangerThreshold;
+  const parsedValue = toValidNumber(sensor.value);
+  const value = parsedValue !== null ? parsedValue : 0;
+  const warnThreshold = toValidNumber(sensor.warningThreshold);
+  const dangerThreshold = toValidNumber(sensor.dangerThreshold);
 
+  // Nhận diện cảm biến ngưỡng nghịch (ví dụ LDR: cảnh báo 100 lux, nguy hiểm 50 lux)
+  const isInverted =
+    warnThreshold !== null && dangerThreshold !== null && dangerThreshold < warnThreshold;
+
+  const isDanger =
+    dangerThreshold !== null
+      ? isInverted
+        ? value <= dangerThreshold
+        : value >= dangerThreshold
+      : false;
+
+  const isWarning =
+    !isDanger && warnThreshold !== null
+      ? isInverted
+        ? value <= warnThreshold
+        : value >= warnThreshold
+      : false;
+
+  const minVal = toValidNumber(sensor.min) ?? 0;
+  const maxVal = toValidNumber(sensor.max) ?? 100;
   const percent =
-    sensor.max > sensor.min
-      ? Math.min(100, Math.max(0, ((value - sensor.min) / (sensor.max - sensor.min)) * 100))
+    maxVal > minVal
+      ? Math.min(100, Math.max(0, ((value - minVal) / (maxVal - minVal)) * 100))
       : 50;
 
+  // Nhãn trạng thái luôn khớp màu ngữ nghĩa thực tế
+  const displayStatus =
+    sensor.status && !(isDanger && sensor.status === 'Bình thường')
+      ? sensor.status
+      : isDanger
+      ? 'Nguy hiểm'
+      : isWarning
+      ? 'Cảnh báo'
+      : 'An toàn';
+
   const confirmDelete = () => {
+    if (!onRemove) return;
     if (Platform.OS === 'web') {
-      const ok = typeof window !== 'undefined' ? window.confirm(`Xóa cảm biến "${sensor.name}"?`) : true;
-      if (ok) removeSensor(sensor.id);
+      const ok =
+        typeof window !== 'undefined' ? window.confirm(`Xóa cảm biến "${sensor.name}"?`) : true;
+      if (ok) onRemove(sensor.id);
     } else {
       Alert.alert('Xóa cảm biến', `Bạn có chắc chắn muốn xóa cảm biến "${sensor.name}" không?`, [
         { text: 'Hủy', style: 'cancel' },
-        { text: 'Xóa', style: 'destructive', onPress: () => removeSensor(sensor.id) },
+        { text: 'Xóa', style: 'destructive', onPress: () => onRemove(sensor.id) },
       ]);
     }
   };
 
+  const thresholdSummary =
+    warnThreshold !== null || dangerThreshold !== null
+      ? `Ngưỡng ${warnThreshold ?? '--'}/${dangerThreshold ?? '--'}`
+      : 'Theo dõi tự do';
+
   return (
-    <View style={[styles.card, isDanger && styles.cardDanger, !isDanger && isWarning && styles.cardWarning]}>
+    <View
+      style={[
+        styles.card,
+        isDanger && styles.cardDanger,
+        !isDanger && isWarning && styles.cardWarning,
+      ]}
+    >
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <View style={styles.iconBox}>
@@ -58,15 +109,26 @@ function GenericSensorCard({ sensor }) {
           <Text
             style={[
               styles.statusText,
-              isDanger ? { color: COLORS.danger } : isWarning ? { color: COLORS.warning } : { color: COLORS.success },
+              isDanger
+                ? { color: COLORS.danger }
+                : isWarning
+                ? { color: COLORS.warning }
+                : { color: COLORS.success },
             ]}
           >
-            {sensor.status || (isDanger ? 'Nguy hiểm' : isWarning ? 'Cảnh báo' : 'An toàn')}
+            {displayStatus}
           </Text>
 
           {sensor.isCustom && (
-            <ScalePressable onPress={confirmDelete} style={styles.deleteBtn} scaleTo={0.88}>
-              <Ionicons name="trash-outline" size={15} color={COLORS.textMuted} />
+            <ScalePressable
+              onPress={confirmDelete}
+              style={styles.deleteBtn}
+              scaleTo={0.88}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Xóa cảm biến ${sensor.name}`}
+            >
+              <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
             </ScalePressable>
           )}
         </View>
@@ -76,11 +138,9 @@ function GenericSensorCard({ sensor }) {
         <View style={styles.valueRow}>
           <Text style={styles.valueLarge}>
             {value}
-            <Text style={styles.unitText}> {sensor.unit}</Text>
+            {sensor.unit ? <Text style={styles.unitText}> {sensor.unit}</Text> : null}
           </Text>
-          <Text style={styles.rangeText}>
-            Ngưỡng {sensor.warningThreshold}/{sensor.dangerThreshold}
-          </Text>
+          <Text style={styles.rangeText}>{thresholdSummary}</Text>
         </View>
 
         <View style={styles.progressTrack}>
@@ -103,7 +163,20 @@ function GenericSensorCard({ sensor }) {
   );
 }
 
-export default React.memo(GenericSensorCard);
+const MemoGenericSensorCard = React.memo(GenericSensorCardInner);
+
+// Lớp tương thích ngược: chỉ đăng ký IoTContext nếu màn hình cha không truyền prop onRemove
+function GenericSensorCardWithContext({ sensor }) {
+  const { removeSensor } = useIoT();
+  return <MemoGenericSensorCard sensor={sensor} onRemove={removeSensor} />;
+}
+
+export default function GenericSensorCard({ sensor, onRemove }) {
+  if (onRemove) {
+    return <MemoGenericSensorCard sensor={sensor} onRemove={onRemove} />;
+  }
+  return <GenericSensorCardWithContext sensor={sensor} />;
+}
 
 const styles = StyleSheet.create({
   card: {
@@ -112,7 +185,7 @@ const styles = StyleSheet.create({
     padding: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
-    marginBottom: 10,
+    marginBottom: 12,
     ...SHADOWS.small,
   },
   cardWarning: {
@@ -157,14 +230,18 @@ const styles = StyleSheet.create({
   rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   statusText: {
     fontSize: 11.5,
     fontWeight: '600',
   },
   deleteBtn: {
-    padding: 4,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
     gap: 8,
@@ -173,6 +250,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'baseline',
+    gap: 8,
   },
   valueLarge: {
     fontSize: 21,
@@ -185,7 +263,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   rangeText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.textMuted,
   },
   progressTrack: {

@@ -1,6 +1,6 @@
 // ====================================================================
 // HỆ THỐNG THIẾT KẾ NHÀ THÔNG MINH TỐI GIẢN (MINIMALIST SMART HOME)
-// Tông trung tính ấm, khoảng thở rộng, điểm nhấn ánh sáng & trạng thái rõ ràng
+// Tông trung tính ấm, khoảng thở rộng, điểm nhấn ánh sáng & độ tương phản WCAG AA
 // ====================================================================
 
 export const COLORS = {
@@ -11,7 +11,7 @@ export const COLORS = {
   primaryMuted: '#F3F4F6',
   primaryBorder: '#D1D5DB',
 
-  // Màu nhấn chức năng (dùng tiết chế cho liên kết & biểu đồ)
+  // Màu nhấn chức năng (dùng tiết chế cho liên kết, focus & biểu đồ)
   accent: '#2563EB',
   accentMuted: '#EFF6FF',
   accentBorder: '#BFDBFE',
@@ -73,18 +73,18 @@ export const COLORS = {
   surface: '#FFFFFF',
   border: '#E8E8ED',
   borderLight: '#F1F1F4',
-  borderFocus: '#9CA3AF',
+  borderFocus: '#2563EB',
 
-  // Hệ màu chữ tương phản rõ nét
+  // Hệ màu chữ tối ưu độ tương phản đạt chuẩn WCAG AA trên nền trắng & nền xám nhạt
   textPrimary: '#111827',
-  textSecondary: '#6B7280',
-  textMuted: '#9CA3AF',
+  textSecondary: '#4B5563',
+  textMuted: '#6B7280',
   textInverse: '#FFFFFF',
 
   // Cơ bản
   white: '#FFFFFF',
   black: '#000000',
-  overlay: 'rgba(17, 24, 39, 0.4)',
+  overlay: 'rgba(17, 24, 39, 0.42)',
 };
 
 export const SIZES = {
