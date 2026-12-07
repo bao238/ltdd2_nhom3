@@ -33,7 +33,6 @@ const getInitialTab = () => {
 function MainApp() {
   const { width } = useWindowDimensions();
   const [activeTab, setActiveTab] = useState(getInitialTab);
-  const [mountedTabs, setMountedTabs] = useState(() => ({ [getInitialTab()]: true }));
 
   const {
     alerts,
@@ -90,7 +89,6 @@ function MainApp() {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const handleHashChange = () => {
       const nextTab = getInitialTab();
-      setMountedTabs(prev => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
       setActiveTab(nextTab);
     };
     window.addEventListener('hashchange', handleHashChange);
@@ -98,7 +96,6 @@ function MainApp() {
   }, []);
 
   const handleSelectTab = useCallback((tabKey) => {
-    setMountedTabs(prev => (prev[tabKey] ? prev : { ...prev, [tabKey]: true }));
     setActiveTab(tabKey);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const targetHash = `#${tabKey.toLowerCase()}`;
@@ -223,46 +220,11 @@ function MainApp() {
         {/* Vùng nội dung chính */}
         <View style={styles.mainStage}>
           <View style={styles.contentArea}>
-            {mountedTabs.Dashboard && (
-              <View
-                style={[styles.tabPage, activeTab === 'Dashboard' ? styles.tabPageVisible : styles.tabPageHidden]}
-                pointerEvents={activeTab === 'Dashboard' ? 'auto' : 'none'}
-              >
-                <DashboardScreen onNavigateTab={handleSelectTab} />
-              </View>
-            )}
-            {mountedTabs.Gate && (
-              <View
-                style={[styles.tabPage, activeTab === 'Gate' ? styles.tabPageVisible : styles.tabPageHidden]}
-                pointerEvents={activeTab === 'Gate' ? 'auto' : 'none'}
-              >
-                <GateScreen onNavigateTab={handleSelectTab} />
-              </View>
-            )}
-            {mountedTabs.History && (
-              <View
-                style={[styles.tabPage, activeTab === 'History' ? styles.tabPageVisible : styles.tabPageHidden]}
-                pointerEvents={activeTab === 'History' ? 'auto' : 'none'}
-              >
-                <HistoryScreen onNavigateTab={handleSelectTab} />
-              </View>
-            )}
-            {mountedTabs.Alerts && (
-              <View
-                style={[styles.tabPage, activeTab === 'Alerts' ? styles.tabPageVisible : styles.tabPageHidden]}
-                pointerEvents={activeTab === 'Alerts' ? 'auto' : 'none'}
-              >
-                <AlertsScreen onNavigateTab={handleSelectTab} />
-              </View>
-            )}
-            {mountedTabs.Settings && (
-              <View
-                style={[styles.tabPage, activeTab === 'Settings' ? styles.tabPageVisible : styles.tabPageHidden]}
-                pointerEvents={activeTab === 'Settings' ? 'auto' : 'none'}
-              >
-                <SettingsScreen onNavigateTab={handleSelectTab} />
-              </View>
-            )}
+            {activeTab === 'Dashboard' && <DashboardScreen onNavigateTab={handleSelectTab} />}
+            {activeTab === 'Gate' && <GateScreen onNavigateTab={handleSelectTab} />}
+            {activeTab === 'History' && <HistoryScreen onNavigateTab={handleSelectTab} />}
+            {activeTab === 'Alerts' && <AlertsScreen onNavigateTab={handleSelectTab} />}
+            {activeTab === 'Settings' && <SettingsScreen onNavigateTab={handleSelectTab} />}
           </View>
 
           {/* Bottom Tab Bar cho Mobile */}
@@ -325,14 +287,12 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     width: '100%',
-    height: '100%',
     backgroundColor: COLORS.background,
     paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) : 0,
   },
   rootLayout: {
     flex: 1,
     width: '100%',
-    height: '100%',
   },
   rootLayoutWide: {
     flexDirection: 'row',
@@ -438,25 +398,10 @@ const styles = StyleSheet.create({
   },
   mainStage: {
     flex: 1,
-    height: '100%',
     backgroundColor: COLORS.background,
   },
   contentArea: {
     flex: 1,
-    position: 'relative',
-  },
-  tabPage: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  tabPageVisible: {
-    opacity: 1,
-    zIndex: 1,
-    display: 'flex',
-  },
-  tabPageHidden: {
-    opacity: 0,
-    zIndex: 0,
-    display: 'none',
   },
   tabBarContainer: {
     width: '100%',

@@ -34,8 +34,14 @@ export const IoTProvider = ({ children }) => {
   const [connectionSource, setConnectionSource] = useState('Chờ thiết bị');
   // Độ trễ đồng bộ gần nhất (ms) để theo dõi tốc độ phản hồi
   const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState(null);
-  // Trạng thái bật/tắt của đèn LED chiếu sáng (GPIO 2)
+  // Trạng thái bật/tắt của đèn LED chiếu sáng tổng (GPIO 2 - điều khiển App/Web)
   const [isLightOn, setIsLightOn] = useState(false);
+  // Trạng thái 3 đèn LED cảm biến riêng trên ESP32 (Lửa: GPIO 25, PIR: GPIO 33, Âm thanh: GPIO 14)
+  const [sensorLeds, setSensorLeds] = useState({
+    flame: false,
+    pir: false,
+    sound: false,
+  });
   // Thông tin quẹt thẻ RFID RC522 gần nhất
   const [rfidInfo, setRfidInfo] = useState({
     lastUid: '',
@@ -251,6 +257,19 @@ export const IoTProvider = ({ children }) => {
           setIsLightOn(incomingLight);
         }
       }
+    }
+
+    // 1b. Đồng bộ trạng thái 3 đèn LED cảm biến riêng (GPIO 25, 33, 14) từ ESP32
+    if (data.led_flame !== undefined || data.led_pir !== undefined || data.led_sound !== undefined) {
+      setSensorLeds(prev => {
+        const nextFlame = data.led_flame !== undefined ? Boolean(data.led_flame) : prev.flame;
+        const nextPir = data.led_pir !== undefined ? Boolean(data.led_pir) : prev.pir;
+        const nextSound = data.led_sound !== undefined ? Boolean(data.led_sound) : prev.sound;
+        if (nextFlame === prev.flame && nextPir === prev.pir && nextSound === prev.sound) {
+          return prev;
+        }
+        return { flame: nextFlame, pir: nextPir, sound: nextSound };
+      });
     }
 
     // 2. Đồng bộ trạng thái giàn phơi nếu có
@@ -828,11 +847,12 @@ export const IoTProvider = ({ children }) => {
       setSensors(prev =>
         prev.map(s => ((s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame') ? { ...s, value: 3500, status: 'Phát hiện LỬA!' } : s))
       );
+      setSensorLeds(prev => ({ ...prev, flame: true }));
       setAlerts(prev => [
         {
           id: `alert_fire_${Date.now()}`,
           title: 'BÁO ĐỘNG CHÁY: Phát hiện ngọn lửa',
-          message: 'Cảm biến lửa GPIO 32 ghi nhận tín hiệu lửa khẩn cấp!',
+          message: 'Cảm biến lửa GPIO 32 ghi nhận tín hiệu lửa khẩn cấp! Đang nháy LED Đỏ (GPIO 25) và hú còi.',
           type: 'danger',
           time: timeStr,
           date: 'Vừa xong',
@@ -843,12 +863,12 @@ export const IoTProvider = ({ children }) => {
       setSensors(prev =>
         prev.map(s => (s.type === SENSOR_TYPES.SOUND ? { ...s, value: 95, status: 'Tiếng ồn nguy hiểm!' } : s))
       );
-      setIsLightOn(true);
+      setSensorLeds(prev => ({ ...prev, sound: !prev.sound }));
       setAlerts(prev => [
         {
           id: `alert_sound_${Date.now()}`,
-          title: 'Phát hiện tiếng nổ / âm thanh lớn',
-          message: 'Âm thanh đạt 95 dB vượt ngưỡng nguy hiểm. Hệ thống đã tự động bật đèn LED!',
+          title: 'Phát hiện tiếng vỗ tay / âm thanh lớn',
+          message: 'Âm thanh đạt 95 dB vượt ngưỡng. Đã chuyển trạng thái LED Âm thanh riêng (GPIO 14)!',
           type: 'warning',
           time: timeStr,
           date: 'Vừa xong',
@@ -912,6 +932,7 @@ export const IoTProvider = ({ children }) => {
       connectionSource,
       lastSyncLatencyMs,
       isLightOn,
+      sensorLeds,
       rfidInfo,
       detectedEsp32Ip,
       networkConfig,
@@ -941,6 +962,7 @@ export const IoTProvider = ({ children }) => {
       connectionSource,
       lastSyncLatencyMs,
       isLightOn,
+      sensorLeds,
       rfidInfo,
       detectedEsp32Ip,
       networkConfig,

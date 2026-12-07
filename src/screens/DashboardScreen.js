@@ -19,6 +19,7 @@ export default function DashboardScreen({ onNavigateTab }) {
     toggleLight,
     updateGateMode,
     isLightOn,
+    sensorLeds,
     rfidInfo,
   } = useIoT();
 
@@ -78,6 +79,47 @@ export default function DashboardScreen({ onNavigateTab }) {
   const soundDb = soundSensor ? soundSensor.value : 48;
   const isSoundLoud = Boolean(soundSensor && soundDb >= (soundSensor.warningThreshold || 75));
 
+  // Trạng thái 3 đèn LED cảm biến riêng (GPIO 25, 33, 14) đồng bộ từ ESP32
+  const isLedFlameOn = Boolean(sensorLeds?.flame || isFire);
+  const isLedPirOn = Boolean(sensorLeds?.pir || isMotionActive);
+  const isLedSoundOn = Boolean(sensorLeds?.sound);
+
+  const ledIndicators = [
+    {
+      key: 'led_flame',
+      label: 'LED Báo Cháy',
+      pin: 'GPIO 25',
+      isOn: isLedFlameOn,
+      stateText: isLedFlameOn ? 'Đang nháy' : 'Đang tắt',
+      activeColor: '#DC2626',
+      activeBg: '#FEF2F2',
+      activeBorder: '#FCA5A5',
+      icon: 'flame',
+    },
+    {
+      key: 'led_pir',
+      label: 'LED Chuyển Động',
+      pin: 'GPIO 33',
+      isOn: isLedPirOn,
+      stateText: isLedPirOn ? 'Đang sáng (10s)' : 'Đang tắt',
+      activeColor: '#D97706',
+      activeBg: '#FFFBEB',
+      activeBorder: '#FCD34D',
+      icon: 'walk',
+    },
+    {
+      key: 'led_sound',
+      label: 'LED Âm Thanh',
+      pin: 'GPIO 14',
+      isOn: isLedSoundOn,
+      stateText: isLedSoundOn ? 'Đang bật (Vỗ 1)' : 'Đang tắt (Vỗ 2)',
+      activeColor: '#059669',
+      activeBg: '#ECFDF5',
+      activeBorder: '#6EE7B7',
+      icon: 'volume-high',
+    },
+  ];
+
   const scenes = [
     { key: 'home', title: 'Về nhà', icon: 'sunny' },
     { key: 'away', title: 'Rời nhà', icon: 'shield-checkmark' },
@@ -95,9 +137,9 @@ export default function DashboardScreen({ onNavigateTab }) {
     {
       key: 'light',
       room: 'living',
-      title: 'Đèn Phòng Khách',
+      title: 'Đèn Nhà Tổng',
       statusText: isLightOn ? 'Đang bật' : 'Đang tắt',
-      subText: 'Chiếu sáng chính',
+      subText: 'GPIO 2 • Điều khiển App/Web',
       icon: isLightOn ? 'bulb' : 'bulb-outline',
       isInteractive: true,
       isOn: isLightOn,
@@ -113,7 +155,7 @@ export default function DashboardScreen({ onNavigateTab }) {
       room: 'security',
       title: 'Cổng Ra Vào',
       statusText: gateState.isOpen ? 'Đang mở' : 'Đã khóa',
-      subText: gateState.isOpen ? 'Chạm để khóa' : 'Chạm để mở',
+      subText: gateState.isOpen ? 'Servo 90° • Chạm để khóa' : 'Servo 0° • Chạm để mở',
       icon: gateState.isOpen ? 'lock-open' : 'lock-closed',
       isInteractive: true,
       isOn: gateState.isOpen,
@@ -128,29 +170,29 @@ export default function DashboardScreen({ onNavigateTab }) {
     {
       key: 'sound',
       room: 'living',
-      title: 'Âm Thanh',
-      statusText: `${soundDb} dB`,
-      subText: isSoundLoud ? 'Tiếng ồn lớn' : 'Yên tĩnh',
+      title: 'Âm Thanh (LM393)',
+      statusText: `${soundDb} dB • LED14 ${isLedSoundOn ? 'BẬT' : 'TẮT'}`,
+      subText: isLedSoundOn ? 'Vỗ 2 cái để tắt LED 14' : 'Vỗ 1 cái để bật LED 14',
       icon: 'volume-high',
       isInteractive: false,
-      isOn: isSoundLoud,
-      accentColor: isSoundLoud ? COLORS.warning : COLORS.sound,
-      iconBgOn: '#FEF3C7',
+      isOn: isLedSoundOn || isSoundLoud,
+      accentColor: isLedSoundOn ? '#059669' : isSoundLoud ? COLORS.warning : COLORS.sound,
+      iconBgOn: isLedSoundOn ? '#10B981' : '#F59E0B',
       iconBgOff: COLORS.soundLight,
       iconColorOff: COLORS.sound,
-      cardStyleOn: styles.tileWarnOn,
+      cardStyleOn: isLedSoundOn ? styles.tileSoundLedOn : styles.tileWarnOn,
       progressPercent: Math.min(100, Math.max(12, ((soundDb - 30) / 90) * 100)),
-      progressColor: soundDb >= 85 ? COLORS.danger : soundDb >= 75 ? COLORS.warning : COLORS.sound,
+      progressColor: isLedSoundOn ? '#10B981' : soundDb >= 85 ? COLORS.danger : soundDb >= 75 ? COLORS.warning : COLORS.sound,
     },
     {
       key: 'flame',
       room: 'security',
       title: 'Cảm Biến Lửa',
       statusText: isFire ? 'Phát hiện lửa!' : 'An toàn',
-      subText: isFire ? 'Đang hú còi báo động' : 'Không có cháy',
+      subText: isLedFlameOn ? 'LED Đỏ (GPIO 25) đang nháy + Còi' : 'LED Đỏ (GPIO 25): Đang tắt',
       icon: 'flame',
       isInteractive: false,
-      isOn: isFire,
+      isOn: isLedFlameOn,
       accentColor: COLORS.danger,
       iconBgOn: '#EF4444',
       iconBgOff: COLORS.flameLight,
@@ -160,12 +202,12 @@ export default function DashboardScreen({ onNavigateTab }) {
     {
       key: 'motion',
       room: 'security',
-      title: 'Chuyển Động',
-      statusText: isMotionActive ? 'Có người' : 'Yên tĩnh',
-      subText: isMotionActive ? 'Đang tự bật đèn' : 'Không có chuyển động',
+      title: 'Chuyển Động (PIR)',
+      statusText: isMotionActive ? 'Có người' : isLedPirOn ? 'Đang giữ sáng' : 'Yên tĩnh',
+      subText: isLedPirOn ? 'LED PIR (GPIO 33): Đang sáng' : 'LED PIR (GPIO 33): Đang tắt',
       icon: 'walk',
       isInteractive: false,
-      isOn: isMotionActive,
+      isOn: isLedPirOn,
       accentColor: COLORS.motion,
       iconBgOn: '#7C3AED',
       iconBgOff: COLORS.motionLight,
@@ -299,9 +341,49 @@ export default function DashboardScreen({ onNavigateTab }) {
           {isFire && (
             <View style={styles.emergencyFireBanner}>
               <Ionicons name="flame" size={20} color="#DC2626" />
-              <Text style={styles.emergencyFireTitle}>PHÁT HIỆN LỬA! Còi báo động đang kích hoạt.</Text>
+              <Text style={styles.emergencyFireTitle}>PHÁT HIỆN LỬA! Đèn LED Đỏ (GPIO 25) và còi báo động đang kích hoạt.</Text>
             </View>
           )}
+
+          {/* THANH TRẠNG THÁI 3 ĐÈN LED CẢM BIẾN RIÊNG (ĐỒNG BỘ TRỰC TIẾP ESP32) */}
+          <View style={styles.ledStripCard}>
+            <View style={styles.ledStripHeader}>
+              <Text style={styles.ledStripTitle}>3 ĐÈN LED CẢM BIẾN ĐỘC LẬP</Text>
+              <Text style={styles.ledStripSub}>Chống nhiễu còi • Đồng bộ trực tiếp ESP32</Text>
+            </View>
+            <View style={[styles.ledStripGrid, isWide && styles.ledStripGridWide]}>
+              {ledIndicators.map(led => (
+                <View
+                  key={led.key}
+                  style={[
+                    styles.ledPill,
+                    led.isOn && { backgroundColor: led.activeBg, borderColor: led.activeBorder },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.ledDot,
+                      { backgroundColor: led.isOn ? led.activeColor : '#CBD5E1' },
+                    ]}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.ledPillTitle} numberOfLines={1}>
+                      {led.label} <Text style={styles.ledPillPin}>({led.pin})</Text>
+                    </Text>
+                    <Text
+                      style={[
+                        styles.ledPillState,
+                        led.isOn && { color: led.activeColor, fontWeight: '800' },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {led.stateText}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
 
           {/* THANH CHỌN PHÒNG / KHU VỰC */}
           <View style={styles.roomsRow}>
@@ -657,6 +739,78 @@ const styles = StyleSheet.create({
   tileMotionOn: {
     backgroundColor: '#F5F3FF',
     borderColor: '#DDD6FE',
+  },
+  tileSoundLedOn: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+  },
+  // Thanh trạng thái 3 đèn LED cảm biến độc lập
+  ledStripCard: {
+    backgroundColor: COLORS.cardBg,
+    borderRadius: SIZES.radiusLg,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 10,
+    ...SHADOWS.small,
+  },
+  ledStripHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  ledStripTitle: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    letterSpacing: 0.6,
+  },
+  ledStripSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  ledStripGrid: {
+    gap: 8,
+  },
+  ledStripGridWide: {
+    flexDirection: 'row',
+  },
+  ledPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: SIZES.radiusMd,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  ledDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  ledPillTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  ledPillPin: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  ledPillState: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+    marginTop: 1,
   },
   tileHeader: {
     flexDirection: 'row',

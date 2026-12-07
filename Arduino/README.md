@@ -58,8 +58,8 @@
 // ==================================================
 // 2. CẤU HÌNH WI-FI & FIREBASE
 // ==================================================
-const char* ssid = "Danh Ngoc";
-const char* password = "0982555644";
+const char* ssid = "Kim Khom";
+const char* password = "08012005@";
 const char* firebaseUrl = "https://ltdd-945a5-default-rtdb.asia-southeast1.firebasedatabase.app";
 
 // ==================================================
