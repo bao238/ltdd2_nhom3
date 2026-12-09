@@ -152,15 +152,9 @@ function MainApp() {
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
       ? `LAN • ${lastSyncLatencyMs}ms`
       : 'Trực tuyến'
-    : connectionSource === 'Mô phỏng'
-    ? 'Mô phỏng'
     : 'Chờ kết nối';
 
-  const statusDotColor = isHardwareConnected
-    ? COLORS.success
-    : connectionSource === 'Mô phỏng'
-    ? COLORS.warning
-    : COLORS.textMuted;
+  const statusDotColor = isHardwareConnected ? COLORS.success : COLORS.textMuted;
 
   return (
     <SafeAreaView style={styles.safeArea}>

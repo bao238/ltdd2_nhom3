@@ -18,10 +18,9 @@ import ToggleSwitch from '../components/ToggleSwitch';
 
 export default function DashboardScreen({ onNavigateTab }) {
   const { width } = useWindowDimensions();
-  // Phân tầng ngưỡng đáp ứng rõ ràng: Tablet/Desktop >= 860, Summary ngang >= 960, 3 cột LED >= 1060, 4 cột An ninh >= 1080
+  // Phân tầng ngưỡng đáp ứng rõ ràng: Tablet/Desktop >= 860, Summary ngang >= 960, 4 cột An ninh >= 1080
   const isWide = width >= 860;
   const isSummaryWide = width >= 960;
-  const isLedThreeCol = width >= 1060;
   const isExtraWide = width >= 1080;
 
   const {
@@ -34,7 +33,6 @@ export default function DashboardScreen({ onNavigateTab }) {
     sensorLeds,
     rfidInfo,
     isHardwareConnected,
-    isSimulating,
     refreshNow,
     removeSensor,
   } = useIoT();
@@ -132,17 +130,18 @@ export default function DashboardScreen({ onNavigateTab }) {
     }
   };
 
-  // Cấu hình 3 đèn LED với 3 công tắc bật/tắt độc lập
+  // Cấu hình 3 đèn LED với nhãn ngắn gọn cho bố cục 3 ô trên 1 hàng
   const ledSwitches = [
     {
       key: 'sound',
       tag: 'Đèn 1',
       title: 'Đèn Phòng Khách',
+      shortTitle: 'Phòng khách',
       isOn: isLed1On,
       disabled: false,
       statusText: isLed1On ? 'Đang bật' : 'Đang tắt',
-      hintText: 'Vỗ tay 1/2 cái hoặc gạt công tắc',
-      mobileHintText: 'Vỗ tay 1/2 cái',
+      compactStatusText: isLed1On ? 'Đang bật' : 'Đang tắt',
+      hintText: 'Vỗ tay 1/2 cái',
       icon: isLed1On ? 'bulb' : 'bulb-outline',
       activeColor: COLORS.warningLight,
       isDanger: false,
@@ -152,6 +151,7 @@ export default function DashboardScreen({ onNavigateTab }) {
       key: 'pir',
       tag: 'Đèn 2',
       title: 'Đèn Lối Đi',
+      shortTitle: 'Lối đi',
       isOn: isLed2On,
       disabled: false,
       statusText: isLed2On
@@ -161,8 +161,8 @@ export default function DashboardScreen({ onNavigateTab }) {
         : isMotionActive
         ? 'Đang tắt • Có người'
         : 'Đang tắt',
-      hintText: 'Tự sáng 10s khi có chuyển động',
-      mobileHintText: 'Tự sáng 10s khi có người',
+      compactStatusText: isMotionActive ? 'Có người' : isLed2On ? 'Đang bật' : 'Đang tắt',
+      hintText: 'Tự sáng 10s khi có người',
       icon: isLed2On ? 'bulb' : 'bulb-outline',
       activeColor: COLORS.warningLight,
       isDanger: false,
@@ -172,11 +172,12 @@ export default function DashboardScreen({ onNavigateTab }) {
       key: 'flame',
       tag: 'Đèn 3',
       title: 'Đèn Cảnh Báo',
+      shortTitle: 'Cảnh báo',
       isOn: isLed3On,
       disabled: isFire,
       statusText: isFire ? 'Báo cháy • Đang nháy' : isLed3On ? 'Đang bật' : 'Đang tắt',
-      hintText: isFire ? 'Khóa tự động khi có lửa' : 'Đèn phụ • Tự nháy khi có lửa',
-      mobileHintText: isFire ? 'Khóa tự động khi có lửa' : 'Tự nháy khi có lửa',
+      compactStatusText: isFire ? 'Báo cháy' : isLed3On ? 'Đang bật' : 'Đang tắt',
+      hintText: isFire ? 'Khóa tự động khi có lửa' : 'Tự nháy khi có lửa',
       icon: isFire ? 'flame' : isLed3On ? 'bulb' : 'bulb-outline',
       activeColor: isFire ? COLORS.dangerLight : COLORS.warningLight,
       isDanger: isFire,
@@ -196,7 +197,8 @@ export default function DashboardScreen({ onNavigateTab }) {
     ? 'Cảnh báo cháy khẩn cấp!'
     : `${activeLedCount}/3 đèn đang bật • ${gateState.isOpen ? 'Cổng mở' : 'Cổng khóa'}`;
 
-  const showOfflineNotice = !isHardwareConnected && !isSimulating;
+  // Hiện thanh thông báo ngoại tuyến khi chưa kết nối được với ESP32
+  const showOfflineNotice = !isHardwareConnected;
 
   return (
     <View style={styles.container}>
@@ -342,7 +344,7 @@ export default function DashboardScreen({ onNavigateTab }) {
             </View>
           </View>
 
-          {/* 2. KHU VỰC CHIẾU SÁNG: 3 ĐÈN LED — 3 CÔNG TẮC ĐỘC LẬP */}
+          {/* 2. KHU VỰC CHIẾU SÁNG: 3 Ô CÔNG TẮC ĐÈN GỌN TRÊN 1 HÀNG NGANG */}
           <View style={styles.sectionHeaderRow}>
             <View style={styles.sectionTitleGroup}>
               <Text style={styles.sectionTitle}>Chiếu sáng</Text>
@@ -370,7 +372,8 @@ export default function DashboardScreen({ onNavigateTab }) {
             </ScalePressable>
           </View>
 
-          <View style={[styles.ledGrid, isLedThreeCol && styles.ledGridWide]}>
+          {/* Xếp 3 bóng đèn thành 1 hàng ngang gọn gàng trên cả Mobile và Desktop */}
+          <View style={[styles.ledRow, isWide && styles.ledRowWide]}>
             {ledSwitches.map(led => {
               const cardOnStyle = led.isDanger ? styles.ledCardDanger : styles.ledCardOn;
               const iconBgStyle = led.isOn
@@ -382,114 +385,71 @@ export default function DashboardScreen({ onNavigateTab }) {
               return (
                 <ScalePressable
                   key={led.key}
-                  containerStyle={isLedThreeCol ? { flex: 1 } : undefined}
+                  containerStyle={{ flex: 1 }}
                   style={[
                     styles.ledCard,
-                    !isLedThreeCol && styles.ledCardMobile,
+                    isWide && styles.ledCardWide,
                     led.isOn && cardOnStyle,
                     led.disabled && styles.ledCardDisabled,
                   ]}
                   onPress={() => led.onToggle(!led.isOn)}
                   disabled={led.disabled}
-                  scaleTo={0.98}
+                  scaleTo={0.97}
                   accessibilityRole="switch"
                   accessibilityState={{ checked: led.isOn, disabled: led.disabled }}
                   accessibilityLabel={`${led.title} (${led.tag}), ${led.statusText}`}
                 >
-                  {isLedThreeCol ? (
-                    // Giao diện thẻ vuông 3 cột cân xứng trên Desktop rộng (>= 1060px)
-                    <>
-                      <View style={styles.ledTopRow}>
-                        <View style={[styles.ledIconBox, iconBgStyle]}>
-                          <Ionicons
-                            name={led.icon}
-                            size={20}
-                            color={led.isOn ? COLORS.white : COLORS.textSecondary}
-                          />
-                        </View>
-
-                        <ToggleSwitch
-                          value={led.isOn}
-                          activeColor={led.activeColor}
-                          disabled={led.disabled}
-                          nonInteractive={true}
-                        />
-                      </View>
-
-                      <View style={styles.ledBodyWide}>
-                        <View style={styles.ledNameRow}>
-                          <Text style={styles.ledTitle} numberOfLines={1}>
-                            {led.title}
-                          </Text>
-                          <Text style={styles.ledTag}>{led.tag}</Text>
-                        </View>
-                        <Text
-                          style={[
-                            styles.ledStatus,
-                            led.isOn && {
-                              color: led.isDanger ? COLORS.danger : COLORS.warning,
-                              fontWeight: '600',
-                            },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {led.statusText}
-                        </Text>
-                        <Text style={styles.ledHint} numberOfLines={1}>
-                          {led.hintText}
-                        </Text>
-                      </View>
-                    </>
-                  ) : (
-                    // Giao diện hàng công tắc ngang cho Mobile & Desktop hẹp (< 1060px), chia 2 dòng phụ gọn gàng không cắt chữ
-                    <>
-                      <View style={[styles.ledIconBox, iconBgStyle]}>
-                        <Ionicons
-                          name={led.icon}
-                          size={20}
-                          color={led.isOn ? COLORS.white : COLORS.textSecondary}
-                        />
-                      </View>
-
-                      <View style={styles.ledBodyMobile}>
-                        <View style={styles.ledNameRow}>
-                          <Text style={styles.ledTitle} numberOfLines={1}>
-                            {led.title}
-                          </Text>
-                          <Text style={styles.ledTag}>{led.tag}</Text>
-                        </View>
-                        <Text
-                          style={[
-                            styles.ledStatus,
-                            led.isOn && {
-                              color: led.isDanger ? COLORS.danger : COLORS.warning,
-                              fontWeight: '600',
-                            },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {led.statusText}
-                        </Text>
-                        <Text style={styles.ledMobileHint} numberOfLines={1}>
-                          {led.mobileHintText}
-                        </Text>
-                      </View>
-
-                      <ToggleSwitch
-                        value={led.isOn}
-                        activeColor={led.activeColor}
-                        disabled={led.disabled}
-                        nonInteractive={true}
+                  {/* Hàng trên: Biểu tượng bóng đèn và công tắc gạt mini */}
+                  <View style={styles.ledTopRow}>
+                    <View style={[styles.ledIconBox, isWide && styles.ledIconBoxWide, iconBgStyle]}>
+                      <Ionicons
+                        name={led.icon}
+                        size={isWide ? 18 : 16}
+                        color={led.isOn ? COLORS.white : COLORS.textSecondary}
                       />
-                    </>
-                  )}
+                    </View>
+
+                    <ToggleSwitch
+                      size={isWide ? 'sm' : 'xs'}
+                      value={led.isOn}
+                      activeColor={led.activeColor}
+                      disabled={led.disabled}
+                      nonInteractive={true}
+                    />
+                  </View>
+
+                  {/* Hàng dưới: Tên ngắn gọn và trạng thái bật/tắt */}
+                  <View style={[styles.ledBody, isWide && styles.ledBodyWide]}>
+                    <View style={styles.ledNameRow}>
+                      <Text
+                        style={[styles.ledTitle, isWide && styles.ledTitleWide]}
+                        numberOfLines={1}
+                      >
+                        {isWide ? led.title : led.shortTitle}
+                      </Text>
+                      {isWide && <Text style={styles.ledTag}>{led.tag}</Text>}
+                    </View>
+                    <Text
+                      style={[
+                        styles.ledStatus,
+                        isWide && styles.ledStatusWide,
+                        led.isOn && {
+                          color: led.isDanger ? COLORS.danger : COLORS.warning,
+                          fontWeight: '600',
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {isWide ? `${led.statusText} • ${led.hintText}` : led.compactStatusText}
+                    </Text>
+                  </View>
                 </ScalePressable>
               );
             })}
           </View>
 
           {/* 3. KHU VỰC CỔNG & CẢM BIẾN AN NINH (4 Ô CÂN XỨNG: 4 CỘT DESKTOP / 2x2 MOBILE) */}
-          <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+          <View style={[styles.sectionHeaderRow, { marginTop: 18 }]}>
             <Text style={styles.sectionTitle}>Cổng & An ninh</Text>
             <ScalePressable
               style={styles.sectionLinkBtn}
@@ -818,7 +778,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 18,
-    marginBottom: 24,
+    marginBottom: 18,
     gap: 16,
     ...SHADOWS.small,
   },
@@ -942,7 +902,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   sectionTitleGroup: {
     flexDirection: 'row',
@@ -1003,31 +963,29 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.textSecondary,
   },
-  // Lưới 3 công tắc đèn LED độc lập
-  ledGrid: {
-    gap: 10,
-  },
-  ledGridWide: {
+  // Hàng ngang gồm 3 ô công tắc đèn LED gọn gàng
+  ledRow: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 8,
+  },
+  ledRowWide: {
+    gap: 12,
   },
   ledCard: {
     backgroundColor: COLORS.cardBg,
-    borderRadius: SIZES.radiusLg,
+    borderRadius: SIZES.radiusMd,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 18,
-    minHeight: 148,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    minHeight: 92,
     justifyContent: 'space-between',
     ...SHADOWS.small,
   },
-  ledCardMobile: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    minHeight: 82,
-    paddingVertical: 14,
-    paddingHorizontal: 15,
+  ledCardWide: {
+    borderRadius: SIZES.radiusLg,
+    padding: 14,
+    minHeight: 110,
   },
   ledCardOn: {
     backgroundColor: COLORS.lightWarmBg,
@@ -1044,34 +1002,43 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 4,
   },
   ledIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ledBodyWide: {
-    marginTop: 18,
-    gap: 3,
+  ledIconBoxWide: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
   },
-  ledBodyMobile: {
-    flex: 1,
-    gap: 2,
+  ledBody: {
+    marginTop: 10,
+    gap: 1,
     minWidth: 0,
+  },
+  ledBodyWide: {
+    marginTop: 12,
+    gap: 2,
   },
   ledNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   ledTitle: {
     flexShrink: 1,
-    fontSize: 15,
+    fontSize: 12.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
     letterSpacing: -0.2,
+  },
+  ledTitleWide: {
+    fontSize: 14.5,
   },
   ledTag: {
     flexShrink: 0,
@@ -1080,18 +1047,12 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   ledStatus: {
-    fontSize: 12.5,
+    fontSize: 11,
     fontWeight: '500',
     color: COLORS.textSecondary,
   },
-  ledHint: {
-    fontSize: 11.5,
-    color: COLORS.textMuted,
-    marginTop: 1,
-  },
-  ledMobileHint: {
-    fontSize: 11.5,
-    color: COLORS.textMuted,
+  ledStatusWide: {
+    fontSize: 12,
   },
   // Lưới 4 ô Cổng & Cảm biến cân xứng
   securityGrid: {

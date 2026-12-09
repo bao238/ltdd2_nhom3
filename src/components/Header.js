@@ -17,20 +17,14 @@ function Header({ title, subtitle, onOpenAlerts, onOpenSettings, rightSlot }) {
   const { isHardwareConnected, connectionSource, lastSyncLatencyMs, alerts } = useIoT();
   const unreadAlerts = alerts.filter(a => a.type === 'danger' || a.type === 'warning').length;
 
-  // Đồng bộ nhãn trạng thái với thanh điều hướng bên trái trên Desktop
+  // Đồng bộ nhãn trạng thái kết nối với thanh điều hướng bên trái trên Desktop
   const statusLabel = isHardwareConnected
     ? lastSyncLatencyMs && connectionSource === 'Wi-Fi LAN'
       ? `LAN • ${lastSyncLatencyMs}ms`
       : 'Trực tuyến'
-    : connectionSource === 'Mô phỏng'
-    ? 'Mô phỏng'
     : 'Chờ kết nối';
 
-  const statusColor = isHardwareConnected
-    ? COLORS.success
-    : connectionSource === 'Mô phỏng'
-    ? COLORS.warning
-    : COLORS.textMuted;
+  const statusColor = isHardwareConnected ? COLORS.success : COLORS.textMuted;
 
   const statusChipContent = (
     <>

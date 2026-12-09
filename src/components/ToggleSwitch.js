@@ -21,8 +21,11 @@ function ToggleSwitch({
   const animVal = useRef(new Animated.Value(value ? 1 : 0)).current;
   const useNative = Platform.OS !== 'web';
 
+  // Kích thước linh hoạt cho từng ngữ cảnh: xs (ô đèn gọn mobile), sm (ô lưới), md (cài đặt)
   const dimensions =
-    size === 'sm'
+    size === 'xs'
+      ? { width: 34, height: 20, thumb: 14, padding: 3 }
+      : size === 'sm'
       ? { width: 42, height: 24, thumb: 18, padding: 3 }
       : { width: 50, height: 28, thumb: 22, padding: 3 };
 

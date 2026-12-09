@@ -22,10 +22,7 @@ export default function SettingsScreen({ onNavigateTab }) {
   const {
     networkConfig,
     detectedEsp32Ip,
-    isSimulating,
-    setIsSimulating,
     testLanConnection,
-    triggerSimulationEvent,
     updateSettings,
     resetToDefaults,
   } = useIoT();
@@ -47,10 +44,6 @@ export default function SettingsScreen({ onNavigateTab }) {
   const [feedbackMsg, setFeedbackMsg] = useState(null); // { type: 'success'|'error'|'info', text: string }
   const feedbackTimerRef = useRef(null);
 
-  // Phản hồi nội tuyến cho các nút thử nghiệm nhanh trong chế độ mô phỏng
-  const [simFeedback, setSimFeedback] = useState('');
-  const simFeedbackTimerRef = useRef(null);
-
   // Trạng thái xác nhận 2 bước nội tuyến cho nút Khôi phục mặc định (không dùng window.confirm)
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
@@ -69,11 +62,10 @@ export default function SettingsScreen({ onNavigateTab }) {
     setHardwareServerUrl(prev => (!prev || prev.includes('192.168.1.6') ? detectedEsp32Ip : prev));
   }, [detectedEsp32Ip]);
 
-  // Dọn dẹp các timer thông báo khi rời màn hình
+  // Dọn dẹp timer thông báo khi rời màn hình
   useEffect(() => {
     return () => {
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-      if (simFeedbackTimerRef.current) clearTimeout(simFeedbackTimerRef.current);
     };
   }, []);
 
@@ -166,22 +158,6 @@ export default function SettingsScreen({ onNavigateTab }) {
     }
   }, [isTestingLan, hardwareServerUrl, testLanConnection]);
 
-  // Kích hoạt các kịch bản test mô phỏng kèm dòng phản hồi ngay trong thẻ Mô phỏng
-  const handleTriggerSim = useCallback(
-    (eventType, feedbackText) => {
-      triggerSimulationEvent(eventType);
-      setSimFeedback(feedbackText);
-      if (simFeedbackTimerRef.current) {
-        clearTimeout(simFeedbackTimerRef.current);
-      }
-      simFeedbackTimerRef.current = setTimeout(() => {
-        setSimFeedback('');
-        simFeedbackTimerRef.current = null;
-      }, 3000);
-    },
-    [triggerSimulationEvent]
-  );
-
   // Thực thi khôi phục mặc định sau bước xác nhận nội tuyến
   const handleConfirmReset = useCallback(async () => {
     if (isResetting) return;
@@ -190,7 +166,6 @@ export default function SettingsScreen({ onNavigateTab }) {
       await resetToDefaults();
       setConfirmingReset(false);
       setLanTestResult(null);
-      setSimFeedback('');
       showFeedback('Đã khôi phục toàn bộ dữ liệu và cấu hình về mặc định.', 'success');
     } finally {
       setIsResetting(false);
@@ -383,78 +358,6 @@ export default function SettingsScreen({ onNavigateTab }) {
             {/* Cột phải: Hệ thống */}
             <View style={[styles.colStack, isWide && { flex: 1 }]}>
               <Text style={styles.groupTitle}>Hệ thống</Text>
-
-              <View style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.cardTitle}>Chế độ mô phỏng</Text>
-                    <Text style={styles.cardSub}>Thử nghiệm giao diện khi chưa cắm ESP32</Text>
-                  </View>
-                  <ToggleSwitch
-                    value={isSimulating}
-                    onValueChange={next => {
-                      setIsSimulating(next);
-                      setSimFeedback('');
-                      showFeedback(
-                        next ? 'Đã bật chế độ mô phỏng.' : 'Đã tắt mô phỏng, quay lại kết nối thiết bị thật.',
-                        'info'
-                      );
-                    }}
-                    activeColor={COLORS.primary}
-                    accessibilityLabel="Bật tắt chế độ mô phỏng"
-                  />
-                </View>
-
-                {/* Các nút thử nghiệm nhanh chỉ hiện khi bật mô phỏng */}
-                {isSimulating && (
-                  <View style={styles.simActionsWrap}>
-                    <View style={styles.simActionsRow}>
-                      <ScalePressable
-                        style={styles.simChip}
-                        onPress={() =>
-                          handleTriggerSim('fire_alert', 'Đã kích hoạt báo cháy mô phỏng (Đèn cảnh báo bật).')
-                        }
-                        scaleTo={0.96}
-                      >
-                        <Text style={styles.simChipText}>Test báo cháy</Text>
-                      </ScalePressable>
-                      <ScalePressable
-                        style={styles.simChip}
-                        onPress={() =>
-                          handleTriggerSim('clear_fire', 'Đã tắt cảnh báo cháy và đưa cảm biến lửa về an toàn.')
-                        }
-                        scaleTo={0.96}
-                      >
-                        <Text style={styles.simChipText}>Tắt cháy</Text>
-                      </ScalePressable>
-                      <ScalePressable
-                        style={styles.simChip}
-                        onPress={() =>
-                          handleTriggerSim('motion_detected', 'Đã đảo trạng thái chuyển động PIR & Đèn lối đi.')
-                        }
-                        scaleTo={0.96}
-                      >
-                        <Text style={styles.simChipText}>Test chuyển động</Text>
-                      </ScalePressable>
-                      <ScalePressable
-                        style={styles.simChip}
-                        onPress={() =>
-                          handleTriggerSim('loud_sound', 'Đã mô phỏng tiếng vỗ tay 92 dB & đảo Đèn phòng khách.')
-                        }
-                        scaleTo={0.96}
-                      >
-                        <Text style={styles.simChipText}>Test vỗ tay</Text>
-                      </ScalePressable>
-                    </View>
-
-                    {simFeedback ? (
-                      <Text style={styles.simFeedbackText} accessibilityLiveRegion="polite">
-                        {simFeedback}
-                      </Text>
-                    ) : null}
-                  </View>
-                )}
-              </View>
 
               <View style={styles.card}>
                 <View style={styles.rowBetween}>
@@ -693,35 +596,6 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.6,
-  },
-  simActionsWrap: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
-    gap: 8,
-  },
-  simActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  simChip: {
-    backgroundColor: COLORS.cardSubtle,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: SIZES.radiusFull,
-  },
-  simChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  simFeedbackText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.info,
-    lineHeight: 17,
   },
   smallDarkBtn: {
     flexDirection: 'row',

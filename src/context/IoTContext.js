@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { INITIAL_SENSORS, INITIAL_GATE_STATE, SENSOR_TYPES } from '../constants/initialSensors';
 import { StorageService } from '../services/storageService';
-import { simulateSensorStep } from '../services/simulationService';
 
 const IoTContext = createContext(null);
 
@@ -23,12 +22,42 @@ const createInitialAlerts = () => [
   },
 ];
 
+// Nhãn hiển thị mặc định cho 2 thẻ khởi tạo ban đầu (có thể đổi tên hoặc xóa hoàn toàn trên App)
+const DEFAULT_RFID_LABELS = {
+  '620F0307': 'Thẻ mặc định 1',
+  '239A6C06': 'Thẻ mặc định 2',
+};
+
+// Chuẩn hóa mã UID thẻ RFID thành chuỗi HEX chữ hoa (4..20 ký tự), trả về '' nếu không hợp lệ
+export const normalizeRfidUid = (raw) => {
+  if (raw === null || raw === undefined) return '';
+  const cleaned = String(raw).trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+  if (cleaned.length < 4 || cleaned.length > 20) return '';
+  return cleaned;
+};
+
+// So sánh nhanh 2 mảng danh sách UID thẻ RFID
+const areUidArraysEqual = (a, b) => {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
+
 // Trạng thái RFID mặc định khi khởi tạo hoặc đặt lại
 const INITIAL_RFID_INFO = {
   lastUid: '',
-  masterUid: '620F0307',
+  masterUid: '',
   lastScanTime: '',
   isValid: false,
+  lastScanSeq: 0,
+  cards: [],
+  enrolling: false,
+  enrollLeftSec: 0,
+  lastEnrolledUid: '',
+  lastEnrollSeq: 0,
+  maxCards: 15,
 };
 
 // Cấu hình mạng mặc định
@@ -66,11 +95,9 @@ export const IoTProvider = ({ children }) => {
   const [isClothesOut, setIsClothesOut] = useState(false);
   // Danh sách nhật ký cảnh báo và thông báo hệ thống
   const [alerts, setAlerts] = useState(createInitialAlerts);
-  // Chế độ mô phỏng khi chưa kết nối mạch thật
-  const [isSimulating, setIsSimulatingState] = useState(false);
   // Trạng thái kết nối với phần cứng ESP32
   const [isHardwareConnected, setIsHardwareConnected] = useState(false);
-  // Nguồn kết nối đang hoạt động (Wi-Fi LAN, Cloud Live hoặc Mô phỏng)
+  // Nguồn kết nối đang hoạt động (Wi-Fi LAN hoặc Cloud Live)
   const [connectionSource, setConnectionSource] = useState('Chờ thiết bị');
   // Độ trễ đồng bộ gần nhất (ms), làm tròn và lọc nhiễu để tránh re-render liên tục
   const [lastSyncLatencyMs, setLastSyncLatencyMs] = useState(null);
@@ -83,8 +110,10 @@ export const IoTProvider = ({ children }) => {
   // Giữ biến isLightOn đồng bộ với Đèn 1 (sound/light) để tương thích các màn hình khác
   const isLightOn = sensorLeds.sound;
 
-  // Thông tin quẹt thẻ RFID RC522 gần nhất
+  // Thông tin thẻ RFID RC522, danh sách thẻ động và trạng thái chế độ học thẻ
   const [rfidInfo, setRfidInfo] = useState(INITIAL_RFID_INFO);
+  // Tên hiển thị thân thiện cho từng mã UID thẻ RFID (đồng bộ AsyncStorage + Firebase)
+  const [rfidLabels, setRfidLabels] = useState(DEFAULT_RFID_LABELS);
   // Địa chỉ IP của ESP32 tự động nhận diện từ Firebase Cloud
   const [detectedEsp32Ip, setDetectedEsp32Ip] = useState(null);
   // Cấu hình mạng kết nối Firebase Cloud và Web Server ESP32 LAN
@@ -96,9 +125,10 @@ export const IoTProvider = ({ children }) => {
   const sensorsRef = useRef(sensors);
   const sensorLedsRef = useRef(sensorLeds);
   const gateStateRef = useRef(gateState);
+  const rfidInfoRef = useRef(rfidInfo);
+  const rfidLabelsRef = useRef(rfidLabels);
   const detectedEsp32IpRef = useRef(detectedEsp32Ip);
   const networkConfigRef = useRef(networkConfig);
-  const isSimulatingRef = useRef(isSimulating);
 
   // Ghi nhận mốc updatedAt gần nhất từ phần cứng ESP32 để phân biệt gói phản hồi thật với gói tự dội từ PATCH
   const lastHardwareUpdatedAtRef = useRef(null);
@@ -116,18 +146,16 @@ export const IoTProvider = ({ children }) => {
     flame: null,
   });
   const pendingGateRef = useRef(null);
+  // Khóa đồng bộ chống giật cho danh sách thẻ RFID và chế độ học thẻ mới
+  const pendingRfidCardsRef = useRef(null); // { cards: string[], expiresAt: number, dispatchedUpdatedAt: number | null }
+  const pendingRfidEnrollRef = useRef(null); // { value: boolean, expiresAt: number, dispatchedUpdatedAt: number | null }
+  // Giữ tên thẻ người dùng nhập trước khi quẹt học thẻ để tự gắn nhãn ngay khi ESP32 học xong
+  const pendingEnrollLabelRef = useRef('');
+  // Đánh dấu đã nhận gói telemetry đầu tiên để tránh phát lại cảnh báo/log cho lượt quẹt cũ trước khi mở App
+  const hasHydratedRfidSeqRef = useRef(false);
 
   // Bộ đệm telemetry mới nhất phục vụ ghép mảnh dữ liệu từ Firebase SSE (EventSource)
   const latestTelemetryRef = useRef({});
-
-  // Đồng bộ đồng thời state và ref cho chế độ mô phỏng để ngăn race với fetch đang bay
-  const setIsSimulating = useCallback((updater) => {
-    setIsSimulatingState(prev => {
-      const nextVal = typeof updater === 'function' ? Boolean(updater(prev)) : Boolean(updater);
-      isSimulatingRef.current = nextVal;
-      return nextVal;
-    });
-  }, []);
 
   // Cập nhật các ref đồng bộ với state hiện tại
   useEffect(() => {
@@ -143,16 +171,40 @@ export const IoTProvider = ({ children }) => {
   }, [gateState]);
 
   useEffect(() => {
+    rfidInfoRef.current = rfidInfo;
+  }, [rfidInfo]);
+
+  useEffect(() => {
+    rfidLabelsRef.current = rfidLabels;
+  }, [rfidLabels]);
+
+  // Đếm ngược mượt mỗi giây trên giao diện khi ESP32 đang mở chế độ học thẻ mới (30s)
+  const isEnrollCountdownActive = Boolean(rfidInfo.enrolling && rfidInfo.enrollLeftSec > 0);
+  useEffect(() => {
+    if (!isEnrollCountdownActive) return;
+    const timer = setInterval(() => {
+      setRfidInfo(prev => {
+        if (!prev.enrolling) return prev;
+        if (prev.enrollLeftSec <= 1) {
+          const next = { ...prev, enrolling: false, enrollLeftSec: 0 };
+          rfidInfoRef.current = next;
+          return next;
+        }
+        const next = { ...prev, enrollLeftSec: prev.enrollLeftSec - 1 };
+        rfidInfoRef.current = next;
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isEnrollCountdownActive]);
+
+  useEffect(() => {
     detectedEsp32IpRef.current = detectedEsp32Ip;
   }, [detectedEsp32Ip]);
 
   useEffect(() => {
     networkConfigRef.current = networkConfig;
   }, [networkConfig]);
-
-  useEffect(() => {
-    isSimulatingRef.current = isSimulating;
-  }, [isSimulating]);
 
   // Dọn dẹp hẹn giờ tự động đóng cổng khi IoTProvider unmount để tránh rò rỉ bộ nhớ
   useEffect(() => {
@@ -298,6 +350,14 @@ export const IoTProvider = ({ children }) => {
         networkConfigRef.current = nextConfig;
         setNetworkConfig(nextConfig);
       }
+
+      const savedRfidLabels = await StorageService.getRfidLabels();
+      if (!isMounted) return;
+      if (savedRfidLabels && typeof savedRfidLabels === 'object') {
+        const mergedLabels = { ...DEFAULT_RFID_LABELS, ...savedRfidLabels };
+        rfidLabelsRef.current = mergedLabels;
+        setRfidLabels(mergedLabels);
+      }
     }
 
     loadData();
@@ -305,6 +365,35 @@ export const IoTProvider = ({ children }) => {
       isMounted = false;
     };
   }, []);
+
+  // Tải đồng bộ tên hiển thị các thẻ RFID từ Firebase Cloud khi bật đồng bộ Cloud
+  useEffect(() => {
+    if (!networkConfig.useFirebase || !networkConfig.firebaseUrl) return;
+    let isCancelled = false;
+    const fbUrl = getFirebaseUrl();
+    if (!fbUrl) return;
+
+    fetch(`${fbUrl}/smart_home/rfid_labels.json`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(remoteLabels => {
+        if (isCancelled || !remoteLabels || typeof remoteLabels !== 'object') return;
+        const nextLabels = { ...rfidLabelsRef.current };
+        Object.entries(remoteLabels).forEach(([rawUid, rawName]) => {
+          const uid = normalizeRfidUid(rawUid);
+          if (uid && typeof rawName === 'string' && rawName.trim().length > 0) {
+            nextLabels[uid] = rawName.trim();
+          }
+        });
+        rfidLabelsRef.current = nextLabels;
+        setRfidLabels(nextLabels);
+        StorageService.saveRfidLabels(nextLabels);
+      })
+      .catch(() => {});
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [networkConfig.useFirebase, networkConfig.firebaseUrl, getFirebaseUrl]);
 
   // Lưu cảm biến với debounce 2s để tối ưu hiệu năng
   useEffect(() => {
@@ -330,44 +419,9 @@ export const IoTProvider = ({ children }) => {
     return () => clearTimeout(timer);
   }, [alerts]);
 
-  // Vòng lặp sinh dữ liệu mô phỏng khi bật Chế độ Mô phỏng (tách đẩy cảnh báo ra ngoài state updater)
-  useEffect(() => {
-    if (!isSimulating) return;
-
-    const interval = setInterval(() => {
-      const nextSensors = simulateSensorStep(sensorsRef.current);
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-
-      // Kiểm tra và đẩy cảnh báo sau khi cập nhật sensors để tuân thủ quy tắc hàm thuần React 19
-      nextSensors.forEach(sensor => {
-        if (
-          sensor.type === SENSOR_TYPES.GATE ||
-          sensor.type === SENSOR_TYPES.MOTION ||
-          sensor.id === 'sensor_motion'
-        ) {
-          return;
-        }
-        const warnVal = Number(sensor.warningThreshold);
-        const dangerVal = Number(sensor.dangerThreshold);
-        if (!Number.isFinite(dangerVal)) return;
-
-        const isInverted = Number.isFinite(warnVal) && dangerVal < warnVal;
-        const isDanger = isInverted ? sensor.value <= dangerVal : sensor.value >= dangerVal;
-        if (isDanger) {
-          checkAndPushAlert(sensor, 'danger');
-        }
-      });
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [isSimulating, checkAndPushAlert]);
-
   // Áp dụng telemetry từ ESP32 LAN hoặc Firebase Cloud kèm khóa chống giật riêng cho từng LED & cổng
   const applyIncomingTelemetry = useCallback(
     (data, activeSource, latencyMs = null, isHardwareSnapshot = true) => {
-      // Bỏ qua hoàn toàn dữ liệu mạng nếu người dùng đang bật Chế độ Mô phỏng
-      if (isSimulatingRef.current) return;
       if (!data || typeof data !== 'object') return;
 
       setIsHardwareConnected(prev => (prev ? prev : true));
@@ -451,28 +505,221 @@ export const IoTProvider = ({ children }) => {
         }
       }
 
-      // 4. Cập nhật thông tin thẻ RFID vừa quẹt
-      if (data.rfid && String(data.rfid).trim().length > 0) {
-        const cleanUid = String(data.rfid).toUpperCase().trim();
-        setRfidInfo(prev => {
-          if (prev.lastUid !== cleanUid) {
-            const isValid =
-              cleanUid === '620F0307' ||
-              cleanUid === '239A6C06' ||
-              cleanUid === (data.master || '').toUpperCase();
-            return {
-              lastUid: cleanUid,
-              masterUid: data.master || '620F0307',
-              lastScanTime: new Date().toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              }),
-              isValid,
-            };
-          }
-          return prev;
+      // 4. Đồng bộ danh sách thẻ RFID động, chế độ học thẻ và lượt quẹt thẻ gần nhất
+      const hasRfidPayload =
+        data.rfid !== undefined ||
+        data.rfid_cards !== undefined ||
+        data.rfid_enroll !== undefined ||
+        data.rfid_seq !== undefined ||
+        data.rfid_enroll_seq !== undefined ||
+        data.master !== undefined;
+
+      if (hasRfidPayload) {
+        const prevRfid = rfidInfoRef.current;
+        const nowTimeStr = new Date().toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
         });
+
+        // 4a. Cập nhật danh sách thẻ động (tôn trọng khóa chống giật khi vừa gửi lệnh thêm/xóa thẻ)
+        let nextCards = prevRfid.cards;
+        if (Array.isArray(data.rfid_cards)) {
+          const incomingCards = Array.from(
+            new Set(data.rfid_cards.map(normalizeRfidUid).filter(Boolean))
+          );
+          const pendingCards = pendingRfidCardsRef.current;
+          if (pendingCards && now < pendingCards.expiresAt) {
+            const hasFreshHardwareAck =
+              isHardwareSnapshot &&
+              incomingUpdatedAt !== undefined &&
+              incomingUpdatedAt !== null &&
+              incomingUpdatedAt !== pendingCards.dispatchedUpdatedAt;
+            if (hasFreshHardwareAck && areUidArraysEqual(incomingCards, pendingCards.cards)) {
+              pendingRfidCardsRef.current = null;
+              nextCards = incomingCards;
+            }
+          } else {
+            pendingRfidCardsRef.current = null;
+            nextCards = incomingCards;
+          }
+        } else if (prevRfid.cards.length === 0 && data.master) {
+          // Tương thích tạm thời nếu mạch ESP32 chưa nạp bản firmware mới
+          const fallbackMaster = normalizeRfidUid(data.master);
+          if (fallbackMaster) nextCards = [fallbackMaster];
+        }
+
+        // 4b. Đồng bộ trạng thái chế độ học thẻ mới (30 giây); mở khóa ngay nếu ESP32 vừa học xong thẻ mới
+        const incomingEnrollSeqCheck = parseFiniteNumber(data.rfid_enroll_seq, prevRfid.lastEnrollSeq);
+        if (hasHydratedRfidSeqRef.current && incomingEnrollSeqCheck > prevRfid.lastEnrollSeq) {
+          pendingRfidEnrollRef.current = null;
+        }
+
+        let nextEnrolling = prevRfid.enrolling;
+        let nextEnrollLeftSec = prevRfid.enrollLeftSec;
+        if (data.rfid_enroll !== undefined) {
+          const incomingEnrolling = Boolean(data.rfid_enroll);
+          const incomingLeft = Math.max(0, Math.round(parseFiniteNumber(data.rfid_enroll_left, incomingEnrolling ? 30 : 0)));
+          const pendingEnroll = pendingRfidEnrollRef.current;
+          if (pendingEnroll && now < pendingEnroll.expiresAt) {
+            const hasFreshHardwareAck =
+              isHardwareSnapshot &&
+              incomingUpdatedAt !== undefined &&
+              incomingUpdatedAt !== null &&
+              incomingUpdatedAt !== pendingEnroll.dispatchedUpdatedAt;
+            if (hasFreshHardwareAck && incomingEnrolling === pendingEnroll.value) {
+              pendingRfidEnrollRef.current = null;
+              nextEnrolling = incomingEnrolling;
+              nextEnrollLeftSec = incomingEnrolling ? incomingLeft : 0;
+            }
+          } else {
+            pendingRfidEnrollRef.current = null;
+            nextEnrolling = incomingEnrolling;
+            if (!incomingEnrolling) {
+              nextEnrollLeftSec = 0;
+            } else if (!prevRfid.enrolling || Math.abs(prevRfid.enrollLeftSec - incomingLeft) >= 3) {
+              nextEnrollLeftSec = incomingLeft;
+            }
+          }
+        }
+
+        // 4c. Xử lý sự kiện đăng ký thẻ mới thành công từ ESP32 (kể cả khi quẹt vật lý trên đầu đọc)
+        const incomingEnrollSeq = parseFiniteNumber(data.rfid_enroll_seq, prevRfid.lastEnrollSeq);
+        const incomingEnrolledUid = normalizeRfidUid(data.rfid_enrolled || '');
+        let nextEnrolledUid = prevRfid.lastEnrolledUid;
+        let nextEnrollSeq = prevRfid.lastEnrollSeq;
+        let didJustEnroll = false;
+
+        if (
+          hasHydratedRfidSeqRef.current &&
+          incomingEnrollSeq > prevRfid.lastEnrollSeq &&
+          incomingEnrolledUid
+        ) {
+          didJustEnroll = true;
+          nextEnrolledUid = incomingEnrolledUid;
+          nextEnrollSeq = incomingEnrollSeq;
+          // Nếu người dùng đã nhập sẵn tên thẻ trước khi bấm Quẹt học thẻ -> tự động gắn tên vào UID mới
+          const pendingName = (pendingEnrollLabelRef.current || '').trim();
+          if (pendingName) {
+            pendingEnrollLabelRef.current = '';
+            const nextLabels = { ...rfidLabelsRef.current, [incomingEnrolledUid]: pendingName };
+            rfidLabelsRef.current = nextLabels;
+            setRfidLabels(nextLabels);
+            StorageService.saveRfidLabels(nextLabels);
+            const fbUrlNow = getFirebaseUrl();
+            if (networkConfigRef.current.useFirebase && fbUrlNow) {
+              fetch(`${fbUrlNow}/smart_home/rfid_labels.json`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ [incomingEnrolledUid]: pendingName }),
+              }).catch(() => {});
+            }
+          }
+          const boundLabel = rfidLabelsRef.current[incomingEnrolledUid];
+          setAlerts(prev => [
+            {
+              id: `alert_rfid_enroll_${now}`,
+              title: 'Đã đăng ký thẻ RFID mới',
+              message: `Thẻ ${boundLabel ? `${boundLabel} (${incomingEnrolledUid})` : incomingEnrolledUid} đã được thêm vào danh sách mở cổng.`,
+              type: 'info',
+              time: nowTimeStr,
+              date: 'Vừa xong',
+            },
+            ...prev.slice(0, 49),
+          ]);
+        } else if (!hasHydratedRfidSeqRef.current) {
+          nextEnrollSeq = incomingEnrollSeq;
+          if (incomingEnrolledUid) nextEnrolledUid = incomingEnrolledUid;
+        }
+
+        // 4d. Xử lý lượt quẹt thẻ gần nhất (phát hiện cả trường hợp quẹt cùng 1 thẻ nhiều lần nhờ rfid_seq)
+        const cleanUid = normalizeRfidUid(data.rfid || '');
+        const incomingScanSeq = parseFiniteNumber(data.rfid_seq, prevRfid.lastScanSeq);
+        const hasNewScan =
+          (incomingScanSeq > prevRfid.lastScanSeq && Boolean(cleanUid)) ||
+          (data.rfid_seq === undefined && Boolean(cleanUid) && cleanUid !== prevRfid.lastUid);
+
+        const nextLastUid = cleanUid || prevRfid.lastUid;
+        const nextScanSeq = Math.max(prevRfid.lastScanSeq, incomingScanSeq);
+        const nextIsValid =
+          data.rfid_valid !== undefined
+            ? Boolean(data.rfid_valid)
+            : nextLastUid
+            ? nextCards.includes(nextLastUid)
+            : false;
+        const nextLastScanTime = hasNewScan ? nowTimeStr : prevRfid.lastScanTime;
+        const nextMaxCards = Math.max(1, parseFiniteNumber(data.rfid_max, prevRfid.maxCards || 15));
+        const nextMasterUid = nextCards[0] || normalizeRfidUid(data.master || '') || '';
+
+        // Ghi log cổng hoặc phát cảnh báo thẻ lạ chỉ cho lượt quẹt thực sự xảy ra sau khi mở App
+        if (hasHydratedRfidSeqRef.current && hasNewScan && !didJustEnroll) {
+          const cardLabel = rfidLabelsRef.current[nextLastUid];
+          const displayTag = cardLabel ? `${cardLabel} (${nextLastUid})` : nextLastUid;
+          if (nextIsValid) {
+            const rfidGateLog = {
+              id: `log_rfid_${now}`,
+              action: 'Mở cổng',
+              method: `Quẹt thẻ RFID • ${displayTag}`,
+              time: nowTimeStr,
+              date: 'Hôm nay',
+              status: 'success',
+            };
+            const updatedGate = {
+              ...gateStateRef.current,
+              lastActionTime: nowTimeStr,
+              logs: [rfidGateLog, ...(gateStateRef.current.logs || []).slice(0, 49)],
+            };
+            gateStateRef.current = updatedGate;
+            setGateState(updatedGate);
+          } else {
+            setAlerts(prev => [
+              {
+                id: `alert_rfid_reject_${now}`,
+                title: 'Thẻ RFID chưa đăng ký',
+                message: `Phát hiện quẹt thẻ lạ (${nextLastUid}). Cổng đã từ chối mở.`,
+                type: 'warning',
+                time: nowTimeStr,
+                date: 'Vừa xong',
+              },
+              ...prev.slice(0, 49),
+            ]);
+          }
+        }
+
+        if (isHardwareSnapshot) {
+          hasHydratedRfidSeqRef.current = true;
+        }
+
+        const rfidChanged =
+          prevRfid.lastUid !== nextLastUid ||
+          prevRfid.masterUid !== nextMasterUid ||
+          prevRfid.lastScanTime !== nextLastScanTime ||
+          prevRfid.isValid !== nextIsValid ||
+          prevRfid.lastScanSeq !== nextScanSeq ||
+          prevRfid.enrolling !== nextEnrolling ||
+          prevRfid.enrollLeftSec !== nextEnrollLeftSec ||
+          prevRfid.lastEnrolledUid !== nextEnrolledUid ||
+          prevRfid.lastEnrollSeq !== nextEnrollSeq ||
+          prevRfid.maxCards !== nextMaxCards ||
+          !areUidArraysEqual(prevRfid.cards, nextCards);
+
+        if (rfidChanged) {
+          const nextRfid = {
+            lastUid: nextLastUid,
+            masterUid: nextMasterUid,
+            lastScanTime: nextLastScanTime,
+            isValid: nextIsValid,
+            lastScanSeq: nextScanSeq,
+            cards: nextCards,
+            enrolling: nextEnrolling,
+            enrollLeftSec: nextEnrollLeftSec,
+            lastEnrolledUid: nextEnrolledUid,
+            lastEnrollSeq: nextEnrollSeq,
+            maxCards: nextMaxCards,
+          };
+          rfidInfoRef.current = nextRfid;
+          setRfidInfo(nextRfid);
+        }
       }
 
       // 5. Cập nhật chỉ số cảm biến ngoài state updater và gom cảnh báo để phát sạch sau đó
@@ -599,21 +846,11 @@ export const IoTProvider = ({ children }) => {
         lastHardwareUpdatedAtRef.current = incomingUpdatedAt;
       }
     },
-    [checkAndPushAlert, updateLatencyIfSignificant]
+    [checkAndPushAlert, updateLatencyIfSignificant, getFirebaseUrl]
   );
 
   // Kênh đồng bộ thời gian thực (Firebase SSE EventSource + LAN Direct + Fallback Polling)
   useEffect(() => {
-    if (isSimulating) {
-      fetchOnceRef.current = null;
-      setIsHardwareConnected(false);
-      setConnectionSource('Mô phỏng');
-      return;
-    }
-
-    // Thoát chế độ mô phỏng -> trả nhãn nguồn kết nối về 'Chờ thiết bị' thay vì giữ 'Mô phỏng'
-    setConnectionSource(prev => (prev === 'Mô phỏng' ? 'Chờ thiết bị' : prev));
-
     let isCancelled = false;
     const activeControllers = new Set();
 
@@ -630,7 +867,7 @@ export const IoTProvider = ({ children }) => {
         eventSource = new EventSource(`${fbUrl}/smart_home/telemetry.json`);
 
         const handleSsePayload = (rawEvent) => {
-          if (isCancelled || isSimulatingRef.current) return;
+          if (isCancelled) return;
           try {
             const parsed = JSON.parse(rawEvent.data);
             if (!parsed) return;
@@ -678,7 +915,7 @@ export const IoTProvider = ({ children }) => {
     // 2. Vòng lặp LAN Direct (HTTP/Expo Go) & Fallback Polling tôn trọng cờ useFirebase
     let activeFetchCount = 0;
     const fetchOnce = async (options = {}) => {
-      if (isCancelled || isSimulatingRef.current) return { ok: false, reason: 'cancelled' };
+      if (isCancelled) return { ok: false, reason: 'cancelled' };
       if (activeFetchCount > 0 && !options.forceCloud) return { ok: false, reason: 'busy' };
       activeFetchCount += 1;
 
@@ -705,7 +942,7 @@ export const IoTProvider = ({ children }) => {
             const start = Date.now();
             const response = await fetch(`${lanUrl}/api/sensors`, { signal: controller.signal });
             release();
-            if (isCancelled || isSimulatingRef.current) return { ok: false, reason: 'cancelled' };
+            if (isCancelled) return { ok: false, reason: 'cancelled' };
             if (response.ok) {
               data = await response.json();
               activeSource = 'Wi-Fi LAN';
@@ -723,13 +960,13 @@ export const IoTProvider = ({ children }) => {
           Boolean(fbUrl) &&
           (!sseConnected || Boolean(options.forceCloud));
 
-        if (canPollCloud && !isCancelled && !isSimulatingRef.current) {
+        if (canPollCloud && !isCancelled) {
           const { controller, release } = createManagedController(2200);
           try {
             const start = Date.now();
             const response = await fetch(`${fbUrl}/smart_home/telemetry.json`, { signal: controller.signal });
             release();
-            if (isCancelled || isSimulatingRef.current) return { ok: false, reason: 'cancelled' };
+            if (isCancelled) return { ok: false, reason: 'cancelled' };
             if (response.ok) {
               const fbData = await response.json();
               if (
@@ -749,12 +986,12 @@ export const IoTProvider = ({ children }) => {
               }
             }
 
-            if (!data && !isCancelled && !isSimulatingRef.current) {
+            if (!data && !isCancelled) {
               const fallbackReq = createManagedController(2000);
               try {
                 const r2 = await fetch(`${fbUrl}/smart_home.json`, { signal: fallbackReq.controller.signal });
                 fallbackReq.release();
-                if (isCancelled || isSimulatingRef.current) return { ok: false, reason: 'cancelled' };
+                if (isCancelled) return { ok: false, reason: 'cancelled' };
                 if (r2.ok) {
                   const rootData = await r2.json();
                   const candidate = rootData?.telemetry || rootData;
@@ -773,7 +1010,7 @@ export const IoTProvider = ({ children }) => {
           }
         }
 
-        if (isCancelled || isSimulatingRef.current) return { ok: false, reason: 'cancelled' };
+        if (isCancelled) return { ok: false, reason: 'cancelled' };
 
         if (data) {
           latestTelemetryRef.current = data;
@@ -812,7 +1049,6 @@ export const IoTProvider = ({ children }) => {
       }
     };
   }, [
-    isSimulating,
     networkConfig.hardwareServerUrl,
     networkConfig.firebaseUrl,
     networkConfig.useFirebase,
@@ -823,9 +1059,6 @@ export const IoTProvider = ({ children }) => {
 
   // Kích hoạt làm mới telemetry 1 lần ngay lập tức (dùng cho kéo-để-làm-mới trên Dashboard)
   const refreshNow = useCallback(async () => {
-    if (isSimulatingRef.current) {
-      return { ok: false, reason: 'simulating' };
-    }
     if (fetchOnceRef.current) {
       return fetchOnceRef.current({ forceCloud: true });
     }
@@ -835,8 +1068,6 @@ export const IoTProvider = ({ children }) => {
   // Gửi lệnh điều khiển song song lên Firebase Cloud (khi bật useFirebase) & mạng LAN ESP32 (không chặn UI)
   const dispatchPatchCommand = useCallback(
     (firebasePatch, lanPayload = {}, lanEndpoint = '/api/light') => {
-      if (isSimulatingRef.current) return;
-
       const fbUrl = getFirebaseUrl();
       const useFirebaseNow = Boolean(networkConfigRef.current.useFirebase);
       const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
@@ -873,7 +1104,7 @@ export const IoTProvider = ({ children }) => {
           })
             .then(res => {
               clearTimeout(timeoutId);
-              if (res.ok && !isSimulatingRef.current) {
+              if (res.ok) {
                 updateLatencyIfSignificant(Date.now() - cmdTimestamp);
               }
             })
@@ -883,6 +1114,252 @@ export const IoTProvider = ({ children }) => {
     },
     [getFirebaseUrl, getTargetLanUrl, updateLatencyIfSignificant]
   );
+
+  // Gửi lệnh quản lý thẻ RFID nguyên tử song song tới Firebase commands và ESP32 LAN Direct
+  const dispatchRfidCommand = useCallback(
+    (rfidCmd, lanEndpoint, lanPayload = {}) => {
+      const fbUrl = getFirebaseUrl();
+      const useFirebaseNow = Boolean(networkConfigRef.current.useFirebase);
+      const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+      const cmdTimestamp = Date.now();
+
+      // 1. Gửi lệnh vào nhánh commands của Firebase để ESP32 nhận qua SSE (<150ms)
+      if (useFirebaseNow && fbUrl) {
+        fetch(`${fbUrl}/smart_home/commands.json`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rfid_cmd: rfidCmd, cmdAt: cmdTimestamp }),
+        }).catch(() => {});
+      }
+
+      // 2. Gửi song song trực tiếp qua LAN nếu đang chạy HTTP / Expo Go và cập nhật ngay theo phản hồi ESP32
+      if (!isHttps && lanEndpoint) {
+        try {
+          const lanUrl = getTargetLanUrl();
+          if (!lanUrl) return;
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 900);
+          fetch(`${lanUrl}${lanEndpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(lanPayload),
+            signal: controller.signal,
+          })
+            .then(async res => {
+              clearTimeout(timeoutId);
+              if (res.ok) {
+                const latency = Date.now() - cmdTimestamp;
+                updateLatencyIfSignificant(latency);
+                try {
+                  const json = await res.json();
+                  if (json && typeof json === 'object') {
+                    applyIncomingTelemetry(json, 'Wi-Fi LAN', latency, true);
+                  }
+                } catch (e) {}
+              }
+            })
+            .catch(() => clearTimeout(timeoutId));
+        } catch (e) {}
+      }
+    },
+    [getFirebaseUrl, getTargetLanUrl, updateLatencyIfSignificant, applyIncomingTelemetry]
+  );
+
+  // Đồng bộ tên hiển thị thẻ RFID xuống bộ nhớ máy và Firebase Cloud
+  const persistRfidLabelPatch = useCallback(
+    (patchObj) => {
+      const nextLabels = { ...rfidLabelsRef.current };
+      const fbPatch = {};
+
+      Object.entries(patchObj).forEach(([rawUid, rawVal]) => {
+        const uid = normalizeRfidUid(rawUid);
+        if (!uid) return;
+        if (rawVal === null || rawVal === undefined || String(rawVal).trim().length === 0) {
+          delete nextLabels[uid];
+          fbPatch[uid] = null;
+        } else {
+          const cleanName = String(rawVal).trim().slice(0, 32);
+          nextLabels[uid] = cleanName;
+          fbPatch[uid] = cleanName;
+        }
+      });
+
+      rfidLabelsRef.current = nextLabels;
+      setRfidLabels(nextLabels);
+      StorageService.saveRfidLabels(nextLabels);
+
+      const fbUrl = getFirebaseUrl();
+      if (networkConfigRef.current.useFirebase && fbUrl && Object.keys(fbPatch).length > 0) {
+        fetch(`${fbUrl}/smart_home/rfid_labels.json`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fbPatch),
+        }).catch(() => {});
+      }
+    },
+    [getFirebaseUrl]
+  );
+
+  // Bật chế độ học thẻ mới trên ESP32 (chờ 30 giây quẹt thẻ vào RC522, tùy chọn gắn tên sẵn)
+  const startRfidEnroll = useCallback(
+    (optionalLabel = '') => {
+      const current = rfidInfoRef.current;
+      const maxLimit = current.maxCards || 15;
+      if (current.cards.length >= maxLimit) {
+        return { ok: false, error: `Danh sách đã đầy tối đa ${maxLimit} thẻ.` };
+      }
+
+      pendingEnrollLabelRef.current = String(optionalLabel || '').trim().slice(0, 32);
+      pendingRfidEnrollRef.current = {
+        value: true,
+        expiresAt: Date.now() + 2800,
+        dispatchedUpdatedAt: lastHardwareUpdatedAtRef.current,
+      };
+
+      const nextRfid = { ...current, enrolling: true, enrollLeftSec: 30 };
+      rfidInfoRef.current = nextRfid;
+      setRfidInfo(nextRfid);
+
+      dispatchRfidCommand('ENROLL_START', '/api/rfid/enroll', { enable: true });
+      return { ok: true };
+    },
+    [dispatchRfidCommand]
+  );
+
+  // Tắt chế độ chờ quẹt học thẻ mới trên ESP32
+  const stopRfidEnroll = useCallback(() => {
+    pendingEnrollLabelRef.current = '';
+    pendingRfidEnrollRef.current = {
+      value: false,
+      expiresAt: Date.now() + 2800,
+      dispatchedUpdatedAt: lastHardwareUpdatedAtRef.current,
+    };
+
+    const nextRfid = { ...rfidInfoRef.current, enrolling: false, enrollLeftSec: 0 };
+    rfidInfoRef.current = nextRfid;
+    setRfidInfo(nextRfid);
+
+    dispatchRfidCommand('ENROLL_STOP', '/api/rfid/enroll', { enable: false });
+    return { ok: true };
+  }, [dispatchRfidCommand]);
+
+  // Thêm 1 thẻ RFID trực tiếp bằng mã UID (dùng cho duyệt nhanh thẻ vừa quẹt hoặc nhập tay UID)
+  const addRfidCard = useCallback(
+    (rawUid, optionalLabel = '') => {
+      const uid = normalizeRfidUid(rawUid);
+      if (!uid) {
+        return { ok: false, error: 'Mã UID không hợp lệ (chỉ gồm 4–20 ký tự 0–9, A–F).' };
+      }
+
+      const current = rfidInfoRef.current;
+      const maxLimit = current.maxCards || 15;
+      if (current.cards.includes(uid)) {
+        if (String(optionalLabel || '').trim().length > 0) {
+          persistRfidLabelPatch({ [uid]: optionalLabel });
+        }
+        return { ok: false, error: `Thẻ ${uid} đã có trong danh sách hợp lệ.` };
+      }
+      if (current.cards.length >= maxLimit) {
+        return { ok: false, error: `Danh sách đã đầy tối đa ${maxLimit} thẻ.` };
+      }
+
+      const nextCards = [...current.cards, uid];
+      pendingRfidCardsRef.current = {
+        cards: nextCards,
+        expiresAt: Date.now() + 2800,
+        dispatchedUpdatedAt: lastHardwareUpdatedAtRef.current,
+      };
+
+      const nextRfid = {
+        ...current,
+        cards: nextCards,
+        masterUid: nextCards[0] || '',
+        isValid: current.lastUid === uid ? true : current.isValid,
+      };
+      rfidInfoRef.current = nextRfid;
+      setRfidInfo(nextRfid);
+
+      if (String(optionalLabel || '').trim().length > 0) {
+        persistRfidLabelPatch({ [uid]: optionalLabel });
+      }
+
+      dispatchRfidCommand(`ADD:${uid}`, '/api/rfid/add', { uid });
+      return { ok: true, uid };
+    },
+    [dispatchRfidCommand, persistRfidLabelPatch]
+  );
+
+  // Xóa 1 thẻ RFID cụ thể khỏi danh sách hợp lệ trên ESP32 và App
+  const removeRfidCard = useCallback(
+    (rawUid) => {
+      const uid = normalizeRfidUid(rawUid);
+      if (!uid) return { ok: false, error: 'Mã UID không hợp lệ.' };
+
+      const current = rfidInfoRef.current;
+      const nextCards = current.cards.filter(item => item !== uid);
+      pendingRfidCardsRef.current = {
+        cards: nextCards,
+        expiresAt: Date.now() + 2800,
+        dispatchedUpdatedAt: lastHardwareUpdatedAtRef.current,
+      };
+
+      const nextRfid = {
+        ...current,
+        cards: nextCards,
+        masterUid: nextCards[0] || '',
+        isValid: current.lastUid === uid ? false : current.isValid,
+      };
+      rfidInfoRef.current = nextRfid;
+      setRfidInfo(nextRfid);
+
+      persistRfidLabelPatch({ [uid]: null });
+      dispatchRfidCommand(`REMOVE:${uid}`, '/api/rfid/remove', { uid });
+      return { ok: true, uid };
+    },
+    [dispatchRfidCommand, persistRfidLabelPatch]
+  );
+
+  // Đổi tên hiển thị cho 1 thẻ RFID đã đăng ký
+  const renameRfidCard = useCallback(
+    (rawUid, newLabel) => {
+      const uid = normalizeRfidUid(rawUid);
+      if (!uid) return { ok: false, error: 'Mã UID không hợp lệ.' };
+      persistRfidLabelPatch({ [uid]: newLabel });
+      return { ok: true, uid };
+    },
+    [persistRfidLabelPatch]
+  );
+
+  // Xóa toàn bộ danh sách thẻ RFID đang lưu trên ESP32
+  const clearAllRfidCards = useCallback(() => {
+    const current = rfidInfoRef.current;
+    pendingRfidCardsRef.current = {
+      cards: [],
+      expiresAt: Date.now() + 2800,
+      dispatchedUpdatedAt: lastHardwareUpdatedAtRef.current,
+    };
+
+    const nextRfid = {
+      ...current,
+      cards: [],
+      masterUid: '',
+      isValid: false,
+    };
+    rfidInfoRef.current = nextRfid;
+    setRfidInfo(nextRfid);
+
+    rfidLabelsRef.current = {};
+    setRfidLabels({});
+    StorageService.saveRfidLabels({});
+
+    const fbUrl = getFirebaseUrl();
+    if (networkConfigRef.current.useFirebase && fbUrl) {
+      fetch(`${fbUrl}/smart_home/rfid_labels.json`, { method: 'DELETE' }).catch(() => {});
+    }
+
+    dispatchRfidCommand('CLEAR', '/api/rfid/clear', {});
+    return { ok: true };
+  }, [dispatchRfidCommand, getFirebaseUrl]);
 
   // Điều khiển bật/tắt độc lập 1 trong 3 đèn LED ('sound' | 'pir' | 'flame') với phản hồi tức thì 0ms
   const toggleLed = useCallback(
@@ -971,7 +1448,7 @@ export const IoTProvider = ({ children }) => {
     [toggleLed]
   );
 
-  // Hàm điều khiển Giàn phơi quần áo (giữ tương thích API cũ, tôn trọng isSimulating & useFirebase)
+  // Hàm điều khiển Giàn phơi quần áo (giữ tương thích API cũ, tôn trọng useFirebase)
   const toggleClothesRack = useCallback(
     async (customAction) => {
       try {
@@ -979,7 +1456,7 @@ export const IoTProvider = ({ children }) => {
         setIsClothesOut(nextState);
 
         const fbUrl = getFirebaseUrl();
-        if (!isSimulatingRef.current && networkConfigRef.current.useFirebase && fbUrl) {
+        if (networkConfigRef.current.useFirebase && fbUrl) {
           await Promise.allSettled([
             fetch(`${fbUrl}/smart_home/commands.json`, {
               method: 'PATCH',
@@ -1151,7 +1628,7 @@ export const IoTProvider = ({ children }) => {
     setGateState(next);
   }, []);
 
-  // Kiểm tra kết nối LAN trực tiếp tới ESP32 (tự thêm http:// và không ghi đè cảm biến khi đang mô phỏng)
+  // Kiểm tra kết nối LAN trực tiếp tới ESP32 (tự thêm http:// và cập nhật telemetry khi thành công)
   const testLanConnection = useCallback(
     async (customUrl) => {
       const target = normalizeLanUrl(customUrl || getTargetLanUrl());
@@ -1169,10 +1646,7 @@ export const IoTProvider = ({ children }) => {
         if (res.ok) {
           const latency = Date.now() - start;
           const json = await res.json();
-          // Nếu đang bật Chế độ Mô phỏng thì chỉ báo độ trễ kiểm tra, không ghi đè dữ liệu mô phỏng
-          if (!isSimulatingRef.current) {
-            applyIncomingTelemetry(json, 'Wi-Fi LAN', latency, true);
-          }
+          applyIncomingTelemetry(json, 'Wi-Fi LAN', latency, true);
           return { ok: true, latency };
         }
         return { ok: false, error: `HTTP ${res.status}` };
@@ -1248,138 +1722,6 @@ export const IoTProvider = ({ children }) => {
     setSensors(nextSensors);
   }, []);
 
-  // Sự kiện mô phỏng nhanh phục vụ kiểm thử giao diện (luôn cập nhật history và giới hạn alerts <= 50)
-  const triggerSimulationEvent = useCallback((eventType) => {
-    const now = Date.now();
-    const timeStr = new Date().toLocaleTimeString('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-
-    const appendHistory = (sensor, val) => [...(Array.isArray(sensor.history) ? sensor.history : []).slice(-9), val];
-
-    if (eventType === 'high_temp') {
-      const nextSensors = sensorsRef.current.map(s =>
-        s.type === SENSOR_TYPES.TEMPERATURE
-          ? { ...s, value: 41.5, status: 'Quá nhiệt!', history: appendHistory(s, 41.5) }
-          : s
-      );
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-      setAlerts(prev => [
-        {
-          id: `alert_sim_${now}`,
-          title: 'Nhiệt độ cao 41.5°C',
-          message: 'Nhiệt độ phòng khách vượt ngưỡng an toàn (38°C).',
-          type: 'danger',
-          time: timeStr,
-          date: 'Vừa xong',
-        },
-        ...prev.slice(0, 49),
-      ]);
-    } else if (eventType === 'fire_alert') {
-      const nextSensors = sensorsRef.current.map(s =>
-        s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'
-          ? { ...s, value: 3500, status: 'Phát hiện LỬA!', isDetected: true, history: appendHistory(s, 3500) }
-          : s
-      );
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-      const nextLeds = { ...sensorLedsRef.current, flame: true };
-      sensorLedsRef.current = nextLeds;
-      setSensorLeds(nextLeds);
-      setAlerts(prev => [
-        {
-          id: `alert_fire_${now}`,
-          title: 'Báo động cháy',
-          message: 'Phát hiện tín hiệu ngọn lửa! Đèn cảnh báo và còi đang hoạt động.',
-          type: 'danger',
-          time: timeStr,
-          date: 'Vừa xong',
-        },
-        ...prev.slice(0, 49),
-      ]);
-    } else if (eventType === 'clear_fire') {
-      const nextSensors = sensorsRef.current.map(s =>
-        s.type === SENSOR_TYPES.FLAME || s.id === 'sensor_flame'
-          ? { ...s, value: 0, status: 'An toàn', isDetected: false, history: appendHistory(s, 0) }
-          : s
-      );
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-      const nextLeds = { ...sensorLedsRef.current, flame: false };
-      sensorLedsRef.current = nextLeds;
-      setSensorLeds(nextLeds);
-    } else if (eventType === 'loud_sound') {
-      const nextSound = !sensorLedsRef.current.sound;
-      const nextSensors = sensorsRef.current.map(s =>
-        s.type === SENSOR_TYPES.SOUND
-          ? { ...s, value: 92, status: 'Ồn ào', history: appendHistory(s, 92) }
-          : s
-      );
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-      const nextLeds = { ...sensorLedsRef.current, sound: nextSound };
-      sensorLedsRef.current = nextLeds;
-      setSensorLeds(nextLeds);
-      setAlerts(prev => [
-        {
-          id: `alert_sound_${now}`,
-          title: 'Phát hiện tiếng vỗ tay',
-          message: `Âm thanh đạt 92 dB. Đã ${nextSound ? 'bật' : 'tắt'} Đèn phòng khách.`,
-          type: 'warning',
-          time: timeStr,
-          date: 'Vừa xong',
-        },
-        ...prev.slice(0, 49),
-      ]);
-    } else if (eventType === 'motion_detected') {
-      // Đảo dựa trên chính giá trị cảm biến PIR rồi đồng bộ sang Đèn 2 (pir)
-      const currentMotionSensor = sensorsRef.current.find(
-        s => s.id === 'sensor_motion' || s.type === SENSOR_TYPES.MOTION
-      );
-      const nextMotion = !(Number(currentMotionSensor?.value || 0) >= 1);
-      const nextVal = nextMotion ? 1 : 0;
-
-      const nextSensors = sensorsRef.current.map(s =>
-        s.id === 'sensor_motion' || s.type === SENSOR_TYPES.MOTION
-          ? {
-              ...s,
-              value: nextVal,
-              isDetected: nextMotion,
-              status: nextMotion ? 'Có chuyển động' : 'Yên tĩnh',
-              history: appendHistory(s, nextVal),
-            }
-          : s
-      );
-      sensorsRef.current = nextSensors;
-      setSensors(nextSensors);
-
-      const nextLeds = { ...sensorLedsRef.current, pir: nextMotion };
-      sensorLedsRef.current = nextLeds;
-      setSensorLeds(nextLeds);
-    } else if (eventType === 'invalid_rfid') {
-      setRfidInfo(prev => ({
-        ...prev,
-        lastUid: '8A4B2C1D',
-        lastScanTime: timeStr,
-        isValid: false,
-      }));
-      setAlerts(prev => [
-        {
-          id: `alert_rfid_${now}`,
-          title: 'Thẻ RFID không hợp lệ',
-          message: 'Phát hiện quẹt thẻ lạ (UID: 8A4B2C1D). Cổng đã từ chối mở.',
-          type: 'danger',
-          time: timeStr,
-          date: 'Vừa xong',
-        },
-        ...prev.slice(0, 49),
-      ]);
-    }
-  }, []);
-
   const clearAlerts = useCallback(() => setAlerts([]), []);
 
   const clearGateLogs = useCallback(() => {
@@ -1426,6 +1768,10 @@ export const IoTProvider = ({ children }) => {
 
     pendingLedsRef.current = { sound: null, pir: null, flame: null };
     pendingGateRef.current = null;
+    pendingRfidCardsRef.current = null;
+    pendingRfidEnrollRef.current = null;
+    pendingEnrollLabelRef.current = '';
+    hasHydratedRfidSeqRef.current = false;
     lastAlertTimes.current = {};
     lastHardwareUpdatedAtRef.current = null;
     latestTelemetryRef.current = {};
@@ -1442,13 +1788,13 @@ export const IoTProvider = ({ children }) => {
 
     setAlerts(createInitialAlerts());
 
-    isSimulatingRef.current = false;
-    setIsSimulatingState(false);
-
     detectedEsp32IpRef.current = null;
     setDetectedEsp32Ip(null);
 
+    rfidInfoRef.current = INITIAL_RFID_INFO;
     setRfidInfo(INITIAL_RFID_INFO);
+    rfidLabelsRef.current = DEFAULT_RFID_LABELS;
+    setRfidLabels(DEFAULT_RFID_LABELS);
     setIsClothesOut(false);
     setLastSyncLatencyMs(null);
     setConnectionSource('Chờ thiết bị');
@@ -1464,14 +1810,13 @@ export const IoTProvider = ({ children }) => {
       sensors,
       gateState,
       alerts,
-      isSimulating,
-      setIsSimulating,
       isHardwareConnected,
       connectionSource,
       lastSyncLatencyMs,
       isLightOn,
       sensorLeds,
       rfidInfo,
+      rfidLabels,
       detectedEsp32Ip,
       networkConfig,
       mqttConfig: networkConfig,
@@ -1482,12 +1827,17 @@ export const IoTProvider = ({ children }) => {
       isClothesOut,
       toggleClothesRack,
       updateGateMode,
+      startRfidEnroll,
+      stopRfidEnroll,
+      addRfidCard,
+      removeRfidCard,
+      renameRfidCard,
+      clearAllRfidCards,
       testLanConnection,
       refreshNow,
       addSensor,
       removeSensor,
       updateSensorThresholds,
-      triggerSimulationEvent,
       clearAlerts,
       clearGateLogs,
       dismissAlert,
@@ -1498,14 +1848,13 @@ export const IoTProvider = ({ children }) => {
       sensors,
       gateState,
       alerts,
-      isSimulating,
-      setIsSimulating,
       isHardwareConnected,
       connectionSource,
       lastSyncLatencyMs,
       isLightOn,
       sensorLeds,
       rfidInfo,
+      rfidLabels,
       detectedEsp32Ip,
       networkConfig,
       isClothesOut,
@@ -1515,12 +1864,17 @@ export const IoTProvider = ({ children }) => {
       setAllLeds,
       toggleClothesRack,
       updateGateMode,
+      startRfidEnroll,
+      stopRfidEnroll,
+      addRfidCard,
+      removeRfidCard,
+      renameRfidCard,
+      clearAllRfidCards,
       testLanConnection,
       refreshNow,
       addSensor,
       removeSensor,
       updateSensorThresholds,
-      triggerSimulationEvent,
       clearAlerts,
       clearGateLogs,
       dismissAlert,

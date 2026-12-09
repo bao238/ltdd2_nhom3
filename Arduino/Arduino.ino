@@ -78,8 +78,25 @@ const unsigned long IR_DEBOUNCE = 250; // Chống dội phím Remote IR 250ms
 // ==================================================
 // 4. BIẾN TRẠNG THÁI HỆ THỐNG
 // ==================================================
-String uidTheMaster = "";
-String uidTheVuaQuet = "";
+const int MAX_THE_RFID = 15;                       // Số lượng thẻ RFID hợp lệ tối đa lưu trong Flash
+const unsigned long THOI_GIAN_HOC_THE_MS = 30000;  // Thời gian tự tắt chế độ quẹt học thẻ mới (30 giây)
+
+SemaphoreHandle_t rfidMutex = NULL;                // Khóa đồng bộ danh sách thẻ giữa Nhân 0 (Mạng) và Nhân 1 (Phần cứng)
+String danhSachThe[MAX_THE_RFID];                  // Danh sách UID thẻ RFID hợp lệ động
+int soLuongThe = 0;                                // Số lượng thẻ đang được đăng ký
+
+String uidTheMaster = "";                          // Thẻ đầu tiên trong danh sách (giữ tương thích)
+String uidTheVuaQuet = "";                         // UID thẻ vừa quẹt gần nhất
+String uidChongLapRFID = "";                       // Bộ đệm chống quẹt trùng liên tiếp trong 1.5s
+bool theVuaQuetHopLe = false;                      // Kết quả kiểm tra hợp lệ của thẻ vừa quẹt
+unsigned long demQuetRFID = 0;                     // Bộ đếm tăng mỗi lượt quẹt thẻ để App nhận biết tức thì
+
+bool dangCheDoHocThe = false;                      // Cờ bật chế độ quẹt thẻ mới để đăng ký
+unsigned long mocHetHanHocThe = 0;                 // Mốc millis() tự tắt chế độ học thẻ
+String uidTheVuaDangKy = "";                       // UID thẻ vừa được đăng ký thành công gần nhất
+unsigned long demDangKyRFID = 0;                   // Bộ đếm tăng mỗi khi có thẻ đăng ký mới
+String lenhRfidChoXuLy = "";                       // Lệnh quản lý thẻ từ Firebase chuyển sang Nhân 1 xử lý an toàn
+
 volatile float nhietDo = 0.0;
 volatile float doAm = 0.0;
 volatile bool trangThaiCua = false;
@@ -270,22 +287,315 @@ String docUID() {
   return String(buf);
 }
 
-void luuTheMaster(String uid) {
-  boNho.begin("SmartLock", false);
-  boNho.putString("masterUID", uid);
-  boNho.end();
-  uidTheMaster = uid;
-  Serial.print("[HE THONG] Da luu the Master: ");
-  Serial.println(uidTheMaster);
+// Chuẩn hóa chuỗi UID thành chữ HOA chỉ gồm ký tự thập lục phân (0-9, A-F), dài 4..20 ký tự
+String chuanHoaUID(String raw) {
+  raw.trim();
+  raw.toUpperCase();
+  String ketQua = "";
+  for (size_t i = 0; i < raw.length(); i++) {
+    char c = raw.charAt(i);
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F')) {
+      ketQua += c;
+    }
+  }
+  if (ketQua.length() < 4 || ketQua.length() > 20) {
+    return "";
+  }
+  return ketQua;
 }
 
-void docTheMaster() {
-  boNho.begin("SmartLock", true);
-  uidTheMaster = boNho.getString("masterUID", "");
+// Tìm vị trí UID trong danh sách động (trả về -1 nếu chưa đăng ký)
+int timViTriTheKhongKhoa(const String& uid) {
+  for (int i = 0; i < soLuongThe; i++) {
+    if (danhSachThe[i].equals(uid)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Kiểm tra thẻ có thuộc danh sách hợp lệ động hay không (an toàn đa nhân)
+bool laTheHopLe(const String& uid) {
+  if (uid.length() == 0) return false;
+  bool hopLe = false;
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  hopLe = (timViTriTheKhongKhoa(uid) >= 0);
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+  return hopLe;
+}
+
+// Đồng bộ biến uidTheMaster tương ứng thẻ đầu tiên trong danh sách
+void dongBoMasterKhongKhoa() {
+  uidTheMaster = (soLuongThe > 0) ? danhSachThe[0] : "";
+}
+
+// Lưu toàn bộ danh sách thẻ động xuống bộ nhớ Flash (chỉ gọi trên Nhân 1)
+void luuDanhSachTheRFID() {
+  String csv = "";
+  String masterCopy = "";
+  int tongSo = 0;
+
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  for (int i = 0; i < soLuongThe; i++) {
+    if (i > 0) csv += ",";
+    csv += danhSachThe[i];
+  }
+  dongBoMasterKhongKhoa();
+  masterCopy = uidTheMaster;
+  tongSo = soLuongThe;
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  boNho.begin("SmartLock", false);
+  boNho.putString("cardsCSV", csv);
+  boNho.putBool("cardsInit", true);
+  boNho.putString("masterUID", masterCopy);
   boNho.end();
-  if (uidTheMaster.length() > 0) {
-    Serial.print("[HE THONG] UID Master: ");
-    Serial.println(uidTheMaster);
+
+  Serial.printf("[RFID] Da luu %d the vao Flash: [%s]\n", tongSo, csv.c_str());
+}
+
+// Khôi phục danh sách thẻ động từ Flash khi khởi động (lần đầu tự nạp 2 thẻ mặc định để có thể xóa/sửa trên App)
+void docDanhSachTheRFID() {
+  boNho.begin("SmartLock", false);
+  bool daKhoiTao = boNho.getBool("cardsInit", false);
+  String csv = boNho.getString("cardsCSV", "");
+  String masterCu = chuanHoaUID(boNho.getString("masterUID", ""));
+  boNho.end();
+
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  soLuongThe = 0;
+
+  if (!daKhoiTao) {
+    // Khởi tạo lần đầu: đưa thẻ cũ (nếu có) cùng 2 thẻ mặc định vào danh sách động để quản lý hoàn toàn trên App
+    String macDinh[3] = { masterCu, "620F0307", "239A6C06" };
+    for (int i = 0; i < 3; i++) {
+      String uid = chuanHoaUID(macDinh[i]);
+      if (uid.length() > 0 && timViTriTheKhongKhoa(uid) < 0 && soLuongThe < MAX_THE_RFID) {
+        danhSachThe[soLuongThe++] = uid;
+      }
+    }
+    dongBoMasterKhongKhoa();
+    if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+    luuDanhSachTheRFID();
+    Serial.println("[RFID] Da khoi tao danh sach the dong lan dau (co the them/xoa tren App).");
+    return;
+  }
+
+  // Tách danh sách UID từ chuỗi CSV đã lưu (cho phép rỗng nếu người dùng xóa hết thẻ)
+  int batDau = 0;
+  while (batDau < (int)csv.length() && soLuongThe < MAX_THE_RFID) {
+    int dauPhay = csv.indexOf(',', batDau);
+    String phanTu = (dauPhay < 0) ? csv.substring(batDau) : csv.substring(batDau, dauPhay);
+    String uid = chuanHoaUID(phanTu);
+    if (uid.length() > 0 && timViTriTheKhongKhoa(uid) < 0) {
+      danhSachThe[soLuongThe++] = uid;
+    }
+    if (dauPhay < 0) break;
+    batDau = dauPhay + 1;
+  }
+  dongBoMasterKhongKhoa();
+  int tongSo = soLuongThe;
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  Serial.printf("[RFID] Da tai %d the tu Flash.\n", tongSo);
+}
+
+// Bật hoặc tắt chế độ chờ quẹt thẻ mới để tự động đăng ký (30 giây)
+void batCheDoHocThe(bool bat) {
+  bool boQuaTrungLap = false;
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  if (!bat && !dangCheDoHocThe) {
+    boQuaTrungLap = true;
+  } else if (bat && dangCheDoHocThe && (long)(mocHetHanHocThe - millis()) > (long)(THOI_GIAN_HOC_THE_MS - 3000)) {
+    // Chống kêu còi 2 lần khi cả LAN và Firebase cùng gửi lệnh ENROLL_START song song
+    boQuaTrungLap = true;
+  } else {
+    dangCheDoHocThe = bat;
+    mocHetHanHocThe = bat ? (millis() + THOI_GIAN_HOC_THE_MS) : 0;
+    if (bat) {
+      uidChongLapRFID = ""; // Cho phép quẹt lại ngay thẻ vừa bị từ chối trước đó
+    }
+  }
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (boQuaTrungLap) return;
+
+  if (bat) {
+    Serial.println("[RFID] >>> BAT CHE DO HOC THE (30 giay) - Hay dua the moi vao dau doc RC522!");
+    coiDangKy();
+  } else {
+    Serial.println("[RFID] --- DA TAT CHE DO HOC THE.");
+    phatCoi(800, 80);
+  }
+  canGuiCloudNgay = true;
+}
+
+// Thêm 1 thẻ UID mới vào danh sách động và lưu xuống Flash
+bool themTheVaoDanhSach(String rawUid, bool phatAmBao) {
+  static String uidVuaThemGanNhat = "";
+  static unsigned long mocVuaThemGanNhat = 0;
+
+  String uid = chuanHoaUID(rawUid);
+  if (uid.length() == 0) {
+    Serial.println("[RFID] UID khong hop le, bo qua lenh them the.");
+    if (phatAmBao) coiThatBai();
+    return false;
+  }
+
+  // Bỏ qua lệnh trùng từ cặp LAN + Firebase gửi song song trong vòng 2.5 giây
+  if (uid.equals(uidVuaThemGanNhat) && (millis() - mocVuaThemGanNhat < 2500)) {
+    return true;
+  }
+
+  bool daTonTai = false;
+  bool daDay = false;
+
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  if (timViTriTheKhongKhoa(uid) >= 0) {
+    daTonTai = true;
+    uidTheVuaDangKy = uid;
+    demDangKyRFID++;
+    if (uidTheVuaQuet.equals(uid)) theVuaQuetHopLe = true;
+  } else if (soLuongThe >= MAX_THE_RFID) {
+    daDay = true;
+  } else {
+    danhSachThe[soLuongThe++] = uid;
+    dongBoMasterKhongKhoa();
+    uidTheVuaDangKy = uid;
+    demDangKyRFID++;
+    if (uidTheVuaQuet.equals(uid)) theVuaQuetHopLe = true;
+  }
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (daDay) {
+    Serial.printf("[RFID] Danh sach da day (%d/%d the), khong the them: %s\n", MAX_THE_RFID, MAX_THE_RFID, uid.c_str());
+    if (phatAmBao) coiThatBai();
+    canGuiCloudNgay = true;
+    return false;
+  }
+
+  uidVuaThemGanNhat = uid;
+  mocVuaThemGanNhat = millis();
+
+  if (daTonTai) {
+    Serial.println("[RFID] The da co trong danh sach: " + uid);
+    if (phatAmBao) coiThanhCong();
+    canGuiCloudNgay = true;
+    return true;
+  }
+
+  luuDanhSachTheRFID();
+  Serial.println("[RFID] Da dang ky the moi thanh cong: " + uid);
+  if (phatAmBao) coiDangKy();
+  canGuiCloudNgay = true;
+  return true;
+}
+
+// Xóa 1 thẻ cụ thể khỏi danh sách động và cập nhật Flash
+bool xoaTheKhoiDanhSach(String rawUid, bool phatAmBao) {
+  String uid = chuanHoaUID(rawUid);
+  if (uid.length() == 0) return false;
+
+  bool daXoa = false;
+
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  int idx = timViTriTheKhongKhoa(uid);
+  if (idx >= 0) {
+    for (int i = idx; i < soLuongThe - 1; i++) {
+      danhSachThe[i] = danhSachThe[i + 1];
+    }
+    danhSachThe[soLuongThe - 1] = "";
+    soLuongThe--;
+    dongBoMasterKhongKhoa();
+    if (uidTheVuaQuet.equals(uid)) theVuaQuetHopLe = false;
+    if (uidTheVuaDangKy.equals(uid)) uidTheVuaDangKy = "";
+    daXoa = true;
+  }
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (daXoa) {
+    luuDanhSachTheRFID();
+    Serial.println("[RFID] Da xoa the khoi danh sach: " + uid);
+    if (phatAmBao) phatCoi(900, 90);
+    canGuiCloudNgay = true;
+  } else {
+    Serial.println("[RFID] Khong tim thay the de xoa: " + uid);
+  }
+  return daXoa;
+}
+
+// Xóa toàn bộ danh sách thẻ trong Flash (tùy chọn bật luôn chế độ học thẻ mới)
+void xoaTatCaTheRFID(bool batHocTheSauKhiXoa) {
+  bool daRongSan = false;
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  daRongSan = (soLuongThe == 0);
+  for (int i = 0; i < MAX_THE_RFID; i++) {
+    danhSachThe[i] = "";
+  }
+  soLuongThe = 0;
+  uidTheMaster = "";
+  uidTheVuaDangKy = "";
+  theVuaQuetHopLe = false;
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (!daRongSan) {
+    luuDanhSachTheRFID();
+    Serial.println("[RFID] Da xoa toan bo danh sach the RFID!");
+  }
+
+  if (batHocTheSauKhiXoa) {
+    batCheDoHocThe(true);
+  } else if (!daRongSan) {
+    phatCoi(700, 140);
+    canGuiCloudNgay = true;
+  }
+}
+
+// Tự động tắt chế độ học thẻ khi hết 30 giây
+void xuLyHetHanHocThe() {
+  bool hetHan = false;
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  if (dangCheDoHocThe && (long)(millis() - mocHetHanHocThe) >= 0) {
+    dangCheDoHocThe = false;
+    mocHetHanHocThe = 0;
+    hetHan = true;
+  }
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (hetHan) {
+    Serial.println("[RFID] Het thoi gian 30s hoc the -> Tu dong tat che do hoc the.");
+    phatCoi(650, 150);
+    canGuiCloudNgay = true;
+  }
+}
+
+// Thực thi lệnh quản lý thẻ RFID nhận từ Firebase (chạy an toàn trên Nhân 1)
+void xuLyLenhRfidCho() {
+  String cmd = "";
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  if (lenhRfidChoXuLy.length() > 0) {
+    cmd = lenhRfidChoXuLy;
+    lenhRfidChoXuLy = "";
+  }
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
+  if (cmd.length() == 0) return;
+
+  Serial.println("[RFID CMD] Dang thuc thi lenh tu Firebase: " + cmd);
+
+  if (cmd.equals("ENROLL_START")) {
+    batCheDoHocThe(true);
+  } else if (cmd.equals("ENROLL_STOP")) {
+    batCheDoHocThe(false);
+  } else if (cmd.equals("CLEAR")) {
+    xoaTatCaTheRFID(false);
+  } else if (cmd.equals("RESET")) {
+    xoaTatCaTheRFID(true);
+  } else if (cmd.startsWith("ADD:")) {
+    themTheVaoDanhSach(cmd.substring(4), true);
+  } else if (cmd.startsWith("REMOVE:")) {
+    xoaTheKhoiDanhSach(cmd.substring(7), true);
   }
 }
 
@@ -377,17 +687,11 @@ void datTrangThaiDenLua(bool batDen, String nguon = "APP") {
   }
 }
 
-void dangKyTheMaster(String uid) {
-  luuTheMaster(uid);
-  coiDangKy();
-  delay(1200);
-  moCua("Dang ky the Master", true);
-}
-
 void tuChoiThe(String uid) {
   Serial.print("[RFID] The khong hop le! UID: ");
   Serial.println(uid);
   phatCoi(500, 300);
+  canGuiCloudNgay = true; // Đẩy ngay UID thẻ bị từ chối lên App để người dùng xem hoặc bấm duyệt thêm
 }
 
 void kiemTraRFID() {
@@ -415,26 +719,51 @@ void kiemTraRFID() {
     if (!rfid.PICC_ReadCardSerial()) return;
   }
 
-  String uidHienTai = docUID();
-
-  static String uidVuaQuetLuu = "";
-  static unsigned long thoiGianQuetTruoc = 0;
-  if (uidHienTai == uidVuaQuetLuu && (millis() - thoiGianQuetTruoc < 1500)) {
+  String uidHienTai = chuanHoaUID(docUID());
+  if (uidHienTai.length() == 0) {
     rfid.PICC_HaltA();
     rfid.PCD_StopCrypto1();
     return;
   }
-  uidVuaQuetLuu = uidHienTai;
+
+  static unsigned long thoiGianQuetTruoc = 0;
+  if (uidHienTai == uidChongLapRFID && (millis() - thoiGianQuetTruoc < 1500)) {
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    return;
+  }
+  uidChongLapRFID = uidHienTai;
   thoiGianQuetTruoc = millis();
+
+  // Kiểm tra trạng thái chế độ học thẻ và ghi nhận lượt quẹt mới
+  bool dangHoc = false;
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
   uidTheVuaQuet = uidHienTai;
+  demQuetRFID++;
+  dangHoc = dangCheDoHocThe;
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
 
   Serial.println("\n[RFID] PHAT HIEN THE: " + uidHienTai);
 
-  if (uidTheMaster.length() == 0) {
-    dangKyTheMaster(uidHienTai);
-  } else if (uidHienTai.equals(uidTheMaster) || uidHienTai.equals("620F0307") || uidHienTai.equals("239A6C06")) {
+  if (dangHoc) {
+    // Đang ở chế độ học thẻ mới -> tự động đăng ký UID này vào danh sách động và tắt chế độ học
+    bool thanhCong = themTheVaoDanhSach(uidHienTai, true);
+    if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+    dangCheDoHocThe = false;
+    mocHetHanHocThe = 0;
+    theVuaQuetHopLe = thanhCong;
+    if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+    canGuiCloudNgay = true;
+  } else if (laTheHopLe(uidHienTai)) {
+    // Kiểm tra hoàn toàn theo danh sách động (không còn mã thẻ cứng)
+    if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+    theVuaQuetHopLe = true;
+    if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
     moCua("The RFID hop le", true);
   } else {
+    if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+    theVuaQuetHopLe = false;
+    if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
     tuChoiThe(uidHienTai);
   }
 
@@ -465,22 +794,18 @@ void kiemTraRemoteIR() {
 }
 
 // ==================================================
-// 10. KIỂM TRA NÚT BOOT (GPIO 0 — GIỮ >= 1.5s ĐỂ XÓA MASTER)
+// 10. KIỂM TRA NÚT BOOT (GPIO 0 — GIỮ >= 1.5s ĐỂ XÓA HẾT THẺ & BẬT HỌC THẺ MỚI)
 // ==================================================
 void kiemTraNutBoot() {
   if (digitalRead(BTN_BOOT) == LOW) {
     unsigned long tBatDau = millis();
-    bool daXoaMaster = false;
+    bool daResetThe = false;
 
     while (digitalRead(BTN_BOOT) == LOW) {
       if (millis() - tBatDau >= 1500) {
-        boNho.begin("SmartLock", false);
-        boNho.remove("masterUID");
-        boNho.end();
-        uidTheMaster = "";
-        Serial.println("[RESET] Da xoa the Master! Hay quet the bat ky de hoc lam the Master moi.");
-        coiDangKy();
-        daXoaMaster = true;
+        xoaTatCaTheRFID(true);
+        Serial.println("[RESET] Da xoa danh sach the & bat che do hoc the 30s! Hay quet the moi.");
+        daResetThe = true;
 
         while (digitalRead(BTN_BOOT) == LOW) {
           delay(10);
@@ -495,8 +820,9 @@ void kiemTraNutBoot() {
       delay(20);
     }
 
-    if (!daXoaMaster && (millis() - tBatDau >= 50) && (millis() - tBatDau < 1500)) {
-      phatCoi(1500, 80);
+    // Nhấn nhanh nút BOOT: bật/tắt nhanh chế độ học thêm thẻ mới
+    if (!daResetThe && (millis() - tBatDau >= 50) && (millis() - tBatDau < 1500)) {
+      batCheDoHocThe(!dangCheDoHocThe);
       delay(200);
     }
   }
@@ -735,7 +1061,57 @@ HTTPClient fbStreamHttp;
 bool fbStreamActive = false;
 unsigned long fbStreamLastActivity = 0;
 
+// Trích xuất an toàn giá trị chuỗi của 1 khóa JSON (trả về "" nếu khóa không tồn tại hoặc bằng null)
+String layGiaTriJsonString(const String& json, const String& key) {
+  String mauKhoa = "\"" + key + "\"";
+  int viTri = json.indexOf(mauKhoa);
+  if (viTri < 0) return "";
+
+  int dauHaiCham = json.indexOf(':', viTri + mauKhoa.length());
+  if (dauHaiCham < 0) return "";
+
+  int i = dauHaiCham + 1;
+  while (i < (int)json.length() && (json.charAt(i) == ' ' || json.charAt(i) == '\t' || json.charAt(i) == '\n' || json.charAt(i) == '\r')) {
+    i++;
+  }
+  if (i >= (int)json.length() || json.charAt(i) != '"') return "";
+
+  int dauKetThuc = json.indexOf('"', i + 1);
+  if (dauKetThuc < 0) return "";
+  return json.substring(i + 1, dauKetThuc);
+}
+
 String taoChuoiJson() {
+  // Đọc bản chụp trạng thái RFID an toàn dưới khóa mutex
+  String rfidCopy = "";
+  String masterCopy = "";
+  String enrolledCopy = "";
+  String cardsJson = "[";
+  bool validCopy = false;
+  bool enrollCopy = false;
+  unsigned long enrollLeftSec = 0;
+  unsigned long scanSeqCopy = 0;
+  unsigned long enrollSeqCopy = 0;
+
+  if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+  rfidCopy = uidTheVuaQuet;
+  masterCopy = uidTheMaster;
+  enrolledCopy = uidTheVuaDangKy;
+  validCopy = theVuaQuetHopLe;
+  enrollCopy = dangCheDoHocThe;
+  scanSeqCopy = demQuetRFID;
+  enrollSeqCopy = demDangKyRFID;
+  if (dangCheDoHocThe) {
+    long conLaiMs = (long)(mocHetHanHocThe - millis());
+    enrollLeftSec = (conLaiMs > 0) ? (unsigned long)((conLaiMs + 999) / 1000) : 0;
+  }
+  for (int i = 0; i < soLuongThe; i++) {
+    if (i > 0) cardsJson += ",";
+    cardsJson += "\"" + danhSachThe[i] + "\"";
+  }
+  cardsJson += "]";
+  if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+
   String json = "{";
   json += "\"temp\":" + String(nhietDo, 1) + ",";
   json += "\"hum\":" + String(doAm, 0) + ",";
@@ -750,8 +1126,16 @@ String taoChuoiJson() {
   json += "\"motion\":" + String(phatHienChuyenDong ? "true" : "false") + ",";
   json += "\"sound\":" + String(phatHienAmThanh ? "true" : "false") + ",";
   json += "\"sound_val\":" + String(giaTriAmThanhDB) + ",";
-  json += "\"rfid\":\"" + uidTheVuaQuet + "\",";
-  json += "\"master\":\"" + uidTheMaster + "\",";
+  json += "\"rfid\":\"" + rfidCopy + "\",";
+  json += "\"rfid_valid\":" + String(validCopy ? "true" : "false") + ",";
+  json += "\"rfid_seq\":" + String(scanSeqCopy) + ",";
+  json += "\"rfid_enroll\":" + String(enrollCopy ? "true" : "false") + ",";
+  json += "\"rfid_enroll_left\":" + String(enrollLeftSec) + ",";
+  json += "\"rfid_enrolled\":\"" + enrolledCopy + "\",";
+  json += "\"rfid_enroll_seq\":" + String(enrollSeqCopy) + ",";
+  json += "\"rfid_max\":" + String(MAX_THE_RFID) + ",";
+  json += "\"rfid_cards\":" + cardsJson + ",";
+  json += "\"master\":\"" + masterCopy + "\",";
   json += "\"ip\":\"http://" + WiFi.localIP().toString() + "\",";
   json += "\"updatedAt\":" + String(millis());
   json += "}";
@@ -785,9 +1169,9 @@ void guiDuLieuCloud() {
   guiLenFirebase();
 }
 
-void xoaLenhFirebase(bool xoaCong, bool xoaDenChinh, bool xoaDenSound, bool xoaDenPIR, bool xoaDenLua) {
+void xoaLenhFirebase(bool xoaCong, bool xoaDenChinh, bool xoaDenSound, bool xoaDenPIR, bool xoaDenLua, bool xoaLenhRfid) {
   if (WiFi.status() != WL_CONNECTED) return;
-  if (!xoaCong && !xoaDenChinh && !xoaDenSound && !xoaDenPIR && !xoaDenLua) return;
+  if (!xoaCong && !xoaDenChinh && !xoaDenSound && !xoaDenPIR && !xoaDenLua && !xoaLenhRfid) return;
 
   fbSendClient.setInsecure();
   fbSendClient.setTimeout(3000);
@@ -824,6 +1208,11 @@ void xoaLenhFirebase(bool xoaCong, bool xoaDenChinh, bool xoaDenSound, bool xoaD
       body += "\"led_flame\":null";
       canDauPhay = true;
     }
+    if (xoaLenhRfid) {
+      if (canDauPhay) body += ",";
+      body += "\"rfid_cmd\":null";
+      canDauPhay = true;
+    }
     body += "}";
     int code = fbSendHttp.PATCH(body);
     if (code <= 0) {
@@ -840,6 +1229,7 @@ void xuLyPayloadLenhFirebase(const String& payload) {
   bool coLenhDenSound = false;
   bool coLenhDenPIR = false;
   bool coLenhDenLua = false;
+  bool coLenhRfid = false;
 
   // Hỗ trợ cả định dạng JSON tổng (GET / path:"/") lẫn SSE sub-path cho từng thiết bị
   bool isSubPathGate = (payload.indexOf("\"path\":\"/gate\"") >= 0);
@@ -847,6 +1237,7 @@ void xuLyPayloadLenhFirebase(const String& payload) {
   bool isSubPathLedSound = (payload.indexOf("\"path\":\"/led_sound\"") >= 0);
   bool isSubPathLedPir = (payload.indexOf("\"path\":\"/led_pir\"") >= 0);
   bool isSubPathLedFlame = (payload.indexOf("\"path\":\"/led_flame\"") >= 0);
+  bool isSubPathRfidCmd = (payload.indexOf("\"path\":\"/rfid_cmd\"") >= 0);
 
   // 1. Xử lý lệnh điều khiển Cổng ra vào
   if (payload.indexOf("\"gate\":true") >= 0 || (isSubPathGate && payload.indexOf("\"data\":true") >= 0)) {
@@ -902,8 +1293,20 @@ void xuLyPayloadLenhFirebase(const String& payload) {
     canGuiCloudNgay = true;
   }
 
-  if (coLenhCong || coLenhDenChinh || coLenhDenSound || coLenhDenPIR || coLenhDenLua) {
-    xoaLenhFirebase(coLenhCong, coLenhDenChinh, coLenhDenSound, coLenhDenPIR, coLenhDenLua);
+  // 5. Xử lý lệnh quản lý thẻ RFID nguyên tử ("ENROLL_START", "ENROLL_STOP", "ADD:<UID>", "REMOVE:<UID>", "CLEAR", "RESET")
+  String rfidCmd = isSubPathRfidCmd
+    ? layGiaTriJsonString(payload, "data")
+    : layGiaTriJsonString(payload, "rfid_cmd");
+  rfidCmd.trim();
+  if (rfidCmd.length() > 0) {
+    coLenhRfid = true;
+    if (rfidMutex != NULL) xSemaphoreTake(rfidMutex, portMAX_DELAY);
+    lenhRfidChoXuLy = rfidCmd;
+    if (rfidMutex != NULL) xSemaphoreGive(rfidMutex);
+  }
+
+  if (coLenhCong || coLenhDenChinh || coLenhDenSound || coLenhDenPIR || coLenhDenLua || coLenhRfid) {
+    xoaLenhFirebase(coLenhCong, coLenhDenChinh, coLenhDenSound, coLenhDenPIR, coLenhDenLua, coLenhRfid);
   }
 }
 
@@ -989,7 +1392,7 @@ void docStreamFirebase() {
         }
       }
       sseLineBuffer = "";
-    } else if (sseLineBuffer.length() < 512) {
+    } else if (sseLineBuffer.length() < 1024) {
       sseLineBuffer += c;
     }
   }
@@ -1083,15 +1486,46 @@ void xuLyDieuKhienDen() {
   server.send(200, "application/json", taoChuoiJson());
 }
 
+void xuLyLayDanhSachThe() {
+  thietLapCORS();
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyHocTheLAN() {
+  thietLapCORS();
+  String body = server.arg("plain");
+  bool yeuCauTat = (body.indexOf("\"enable\":false") >= 0 || body.indexOf("\"enroll\":false") >= 0);
+  batCheDoHocThe(!yeuCauTat);
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyThemTheLAN() {
+  thietLapCORS();
+  String body = server.arg("plain");
+  String uid = layGiaTriJsonString(body, "uid");
+  bool ok = themTheVaoDanhSach(uid, true);
+  server.send(ok ? 200 : 400, "application/json", taoChuoiJson());
+}
+
+void xuLyXoaTheLAN() {
+  thietLapCORS();
+  String body = server.arg("plain");
+  String uid = layGiaTriJsonString(body, "uid");
+  xoaTheKhoiDanhSach(uid, true);
+  server.send(200, "application/json", taoChuoiJson());
+}
+
+void xuLyXoaTatCaTheLAN() {
+  thietLapCORS();
+  xoaTatCaTheRFID(false);
+  server.send(200, "application/json", taoChuoiJson());
+}
+
 void xuLyResetMaster() {
   thietLapCORS();
-  boNho.begin("SmartLock", false);
-  boNho.remove("masterUID");
-  boNho.end();
-  uidTheMaster = "";
-  Serial.println("[RESET] Da xoa the Master qua Web LAN!");
-  coiDangKy();
-  server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Da xoa Master thanh cong\"}");
+  xoaTatCaTheRFID(true);
+  Serial.println("[RESET] Da xoa danh sach the & bat hoc the qua Web LAN!");
+  server.send(200, "application/json", taoChuoiJson());
 }
 
 // ==================================================
@@ -1170,6 +1604,9 @@ void setup() {
   Serial.begin(115200);
   delay(500);
 
+  // Khởi tạo khóa mutex bảo vệ danh sách thẻ RFID dùng chung giữa 2 nhân ESP32
+  rfidMutex = xSemaphoreCreateMutex();
+
   Serial.println("\n========================================================");
   Serial.println("  ESP32 SMART HOME - NHOM 3 (DUAL CORE + ZERO DELAY)    ");
   Serial.println("========================================================");
@@ -1237,16 +1674,26 @@ void setup() {
   delay(20);
   toiUuAntenRC522();
 
-  docTheMaster();
+  docDanhSachTheRFID();
   ketNoiWiFi();
 
   server.on("/api/sensors", HTTP_GET, xuLyLayCamBien);
   server.on("/api/gate", HTTP_POST, xuLyDieuKhienCua);
   server.on("/api/light", HTTP_POST, xuLyDieuKhienDen);
+  server.on("/api/rfid/cards", HTTP_GET, xuLyLayDanhSachThe);
+  server.on("/api/rfid/enroll", HTTP_POST, xuLyHocTheLAN);
+  server.on("/api/rfid/add", HTTP_POST, xuLyThemTheLAN);
+  server.on("/api/rfid/remove", HTTP_POST, xuLyXoaTheLAN);
+  server.on("/api/rfid/clear", HTTP_POST, xuLyXoaTatCaTheLAN);
   server.on("/api/rfid/reset", HTTP_POST, xuLyResetMaster);
   server.on("/api/sensors", HTTP_OPTIONS, xuLyOptions);
   server.on("/api/gate", HTTP_OPTIONS, xuLyOptions);
   server.on("/api/light", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/cards", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/enroll", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/add", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/remove", HTTP_OPTIONS, xuLyOptions);
+  server.on("/api/rfid/clear", HTTP_OPTIONS, xuLyOptions);
   server.on("/api/rfid/reset", HTTP_OPTIONS, xuLyOptions);
   server.onNotFound(xuLyOptions);
   server.begin();
@@ -1255,10 +1702,10 @@ void setup() {
 
   xTaskCreatePinnedToCore(taskMangInternet, "TaskNet", 16384, NULL, 1, NULL, 0);
 
-  if (uidTheMaster.length() == 0) {
-    Serial.println("[RFID] Chua co the Master -> Hay quet the dau tien de dang ky.");
+  if (soLuongThe == 0) {
+    Serial.println("[RFID] Danh sach the dang trong -> Hay bat che do hoc the tren App hoac bam nut BOOT.");
   } else {
-    Serial.println("[RFID] He thong san sang -> Quet the RFID de mo cong.");
+    Serial.printf("[RFID] He thong san sang voi %d the hop le -> Quet the RFID de mo cong.\n", soLuongThe);
   }
 
   phatCoi(1800, 100);
@@ -1273,7 +1720,11 @@ void loop() {
   // Xử lý còi báo động liên tục khi có cháy
   xuLyBaoDongCoi();
 
-  // 0. Quét thẻ RFID ưu tiên cao nhất
+  // 0. Xử lý lệnh RFID từ Firebase & tự tắt chế độ học thẻ khi hết 30s (chạy trên Nhân 1 an toàn)
+  xuLyLenhRfidCho();
+  xuLyHetHanHocThe();
+
+  // 0b. Quét thẻ RFID ưu tiên cao nhất
   kiemTraRFID();
 
   // 1. Quét cảm biến lửa

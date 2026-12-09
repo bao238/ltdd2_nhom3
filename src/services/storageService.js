@@ -5,6 +5,7 @@ const STORAGE_KEYS = {
   GATE: '@smart_iot_gate',
   ALERTS: '@smart_iot_alerts',
   SETTINGS: '@smart_iot_settings',
+  RFID_LABELS: '@smart_iot_rfid_labels',
 };
 
 // Tạo key lưu trữ theo từng người dùng (mặc định 'guest' khi chưa bật đăng nhập)
@@ -82,6 +83,26 @@ export const StorageService = {
       return data ? JSON.parse(data) : null;
     } catch (e) {
       console.warn('Error getting settings from storage', e);
+      return null;
+    }
+  },
+
+  // Lưu ánh xạ UID -> Tên hiển thị thân thiện cho danh sách thẻ RFID
+  async saveRfidLabels(labels, userId = 'guest') {
+    try {
+      await AsyncStorage.setItem(getScopedKey(STORAGE_KEYS.RFID_LABELS, userId), JSON.stringify(labels));
+    } catch (e) {
+      console.warn('Error saving RFID labels to storage', e);
+    }
+  },
+
+  // Đọc lại ánh xạ tên thẻ RFID đã lưu trên thiết bị
+  async getRfidLabels(userId = 'guest') {
+    try {
+      const data = await AsyncStorage.getItem(getScopedKey(STORAGE_KEYS.RFID_LABELS, userId));
+      return data ? JSON.parse(data) : null;
+    } catch (e) {
+      console.warn('Error getting RFID labels from storage', e);
       return null;
     }
   },
