@@ -9,8 +9,6 @@
 #include <WebServer.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
-#include <IRrecv.h>
-#include <IRutils.h>
 
 /*
   ======================================================================
@@ -44,7 +42,6 @@
 #define LED_LUA_PIN 25      // Đèn LED riêng cho cảm biến lửa (Khuyên dùng LED Đỏ - nháy khi báo cháy)
 #define LED_PIR_PIN 33      // Đèn LED riêng cho cảm biến chuyển động PIR (Khuyên dùng LED Vàng/Trắng)
 #define LED_AM_THANH_PIN 14 // Đèn Nhà tổng dùng chung với cảm biến âm thanh (Vỗ tay 1/2 cái & App/Web)
-#define IR_PIN 15           // Chân OUT của mắt thu hồng ngoại Remote IR
 #define BTN_BOOT 0    // Nút nhấn BOOT tích hợp trên bo mạch ESP32
 #define FLAME_PIN 32  // Chân tín hiệu cảm biến lửa (GPIO 32 - ADC1_CH4)
 #define PIR_PIN 17    // Chân tín hiệu OUT cảm biến chuyển động PIR HC-SR501 (GPIO 17)
@@ -69,11 +66,6 @@ Servo servoCua;
 Preferences boNho;
 DHT dht(DHT_PIN, DHT_TYPE);
 WebServer server(80); // Khởi động Web Server nội bộ cổng 80 cho mạng LAN Direct
-
-IRrecv irrecv(IR_PIN);
-decode_results irResults;
-unsigned long thoiGianBamIR = 0;
-const unsigned long IR_DEBOUNCE = 250; // Chống dội phím Remote IR 250ms
 
 // ==================================================
 // 4. BIẾN TRẠNG THÁI HỆ THỐNG
@@ -772,29 +764,7 @@ void kiemTraRFID() {
 }
 
 // ==================================================
-// 9. BẮT SÓNG REMOTE HỒNG NGOẠI (0MS ZERO-DELAY)
-// ==================================================
-void kiemTraRemoteIR() {
-  if (irrecv.decode(&irResults)) {
-    unsigned long now = millis();
-    if (now - thoiGianBamIR > IR_DEBOUNCE && irResults.value != 0xFFFFFFFFFFFFFFFF) {
-      thoiGianBamIR = now;
-      Serial.print("[REMOTE IR] Nhan ma: 0x");
-      serialPrintUint64(irResults.value, HEX);
-      Serial.println();
-
-      if (!trangThaiCua) {
-        moCua("Remote IR", false);
-      } else {
-        dongCua("Remote IR");
-      }
-    }
-    irrecv.resume();
-  }
-}
-
-// ==================================================
-// 10. KIỂM TRA NÚT BOOT (GPIO 0 — GIỮ >= 1.5s ĐỂ XÓA HẾT THẺ & BẬT HỌC THẺ MỚI)
+// 9. KIỂM TRA NÚT BOOT (GPIO 0 — GIỮ >= 1.5s ĐỂ XÓA HẾT THẺ & BẬT HỌC THẺ MỚI)
 // ==================================================
 void kiemTraNutBoot() {
   if (digitalRead(BTN_BOOT) == LOW) {
@@ -1698,8 +1668,6 @@ void setup() {
   server.onNotFound(xuLyOptions);
   server.begin();
 
-  irrecv.enableIRIn();
-
   xTaskCreatePinnedToCore(taskMangInternet, "TaskNet", 16384, NULL, 1, NULL, 0);
 
   if (soLuongThe == 0) {
@@ -1742,18 +1710,15 @@ void loop() {
   // 3. Kiểm tra nút BOOT reset Master
   kiemTraNutBoot();
 
-  // 4. Bắt sóng Remote tức thì
-  kiemTraRemoteIR();
-
-  // 5. Quét kép RFID lần 2
+  // 4. Quét kép RFID lần 2
   kiemTraRFID();
 
-  // 6. Tự động đóng cửa sau 4s (chỉ khi mở bằng RFID)
+  // 5. Tự động đóng cửa sau 4s (chỉ khi mở bằng RFID)
   if (dangDemThoiGianDongCua && (millis() - thoiGianMoCuaTuDong >= THOI_GIAN_MO_CUA)) {
     dongCua("Tu dong dong sau 4s");
   }
 
-  // 7. Đọc cảm biến DHT11 mỗi 5s
+  // 6. Đọc cảm biến DHT11 mỗi 5s
   docCamBienDHT();
 
   delayMicroseconds(200);
